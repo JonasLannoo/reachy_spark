@@ -10,122 +10,25 @@ no API keys and no internet once it is set up.
 
 ## Architecture
 
-### Runtime: one conversation turn
+![Reachy Mini to DGX Spark speech-to-speech architecture](docs/architecture.svg)
 
-```mermaid
-flowchart LR
-  subgraph ROBOT["Reachy Mini Wireless"]
-    direction TB
-    MIC["Microphone"]
-    APP["Reachy Mini Conversation App<br/>Local connection mode"]
-    SPK["Speaker"]
-    MOVE["Head and antennas<br/>gestures, emotions, dances"]
-    MIC --> APP
-    APP --> SPK
-    APP --> MOVE
-  end
+One conversation turn, robot → Spark → robot:
 
-  subgraph SPARK["NVIDIA DGX Spark: DGX OS + Docker Compose"]
-    direction LR
-    subgraph PIPE["pipeline container: HF speech-to-speech serve"]
-      direction TB
-      WS["Realtime WebSocket server<br/>OpenAI Realtime protocol<br/>port 8765, /v1/realtime"]
-      VAD["Silero VAD v6.2.1<br/>speech detection, barge-in"]
-      TURN["Smart Turn v3.2<br/>end-of-turn model, ONNX"]
-      STT["Parakeet TDT 0.6B v3<br/>speech-to-text"]
-      LLMC["LLM client<br/>OpenAI Responses API"]
-      TTS["Qwen3-TTS 1.7B CustomVoice<br/>GGML, CUDA 13 build"]
-      WS --> VAD --> TURN --> STT --> LLMC --> TTS --> WS
-    end
-    subgraph LLAMA["llama container: llama.cpp server-cuda13"]
-      GEMMA["Gemma 4 E4B Instruct<br/>Q4_0 GGUF<br/>/v1/responses"]
-    end
-    LLMC <-->|"backend network<br/>internal, no egress"| GEMMA
-    CACHE[("./cache<br/>pinned model weights<br/>HF_HUB_OFFLINE=1")]
-    GPU[["GB10 GPU, CUDA 13<br/>nvidia-container-toolkit"]]
-    CACHE -.-> PIPE
-    CACHE -.-> LLAMA
-    GPU -.-> PIPE
-    GPU -.-> LLAMA
-  end
+1. **Silero VAD** listens to the microphone audio that the Conversation App streams
+   over a single WebSocket (OpenAI Realtime protocol, PCM16 16 kHz). It detects
+   when you start and stop speaking.
+2. **Smart Turn** decides whether you have actually finished your turn or are only
+   pausing.
+3. **Parakeet TDT** turns your speech into text.
+4. **Gemma 4 E4B** (on llama.cpp, in its own container with no outside network)
+   writes Reachy's reply. It can also call the app's tools: emotions, dances and
+   head movements.
+5. **Qwen3-TTS** speaks the reply. Audio streams back to the robot while it is still
+   being generated, with the first audio about 0.2 s after you stop talking. If you
+   talk over Reachy, the VAD cancels the reply (barge-in).
 
-  APP <-->|"Wi-Fi or LAN WebSocket<br/>PCM16 16 kHz audio both ways<br/>transcripts, tool calls"| WS
-
-  classDef robot fill:#fff4e5,stroke:#e8a33d,color:#000
-  classDef svc fill:#e8f1fd,stroke:#3b7dd8,color:#000
-  classDef infra fill:#eef7ee,stroke:#4a9a4a,color:#000
-  class MIC,APP,SPK,MOVE robot
-  class WS,VAD,TURN,STT,LLMC,TTS,GEMMA svc
-  class CACHE,GPU infra
-```
-
-1. **Robot to Spark:** the robot streams microphone audio over one WebSocket, using
-   the OpenAI Realtime protocol.
-2. **Speech detection and transcription:** Silero detects speech, and Smart Turn
-   decides when you have finished talking. Parakeet then transcribes.
-3. **Reply:** Gemma writes the reply, or asks the app to call a tool, such as an
-   emotion or a dance.
-4. **Speech out:** Qwen3-TTS speaks the reply, and the audio streams back to the
-   robot.
-5. **Interrupting:** if you start talking while Reachy speaks, the VAD cancels the
-   reply (barge-in).
-6. **On the robot:** the app plays the audio, moves the head with speech-driven
-   gestures, and runs any tool calls.
-
-### Build, provision and test
-
-```mermaid
-flowchart TB
-  subgraph SRC["Pinned inputs, downloaded once during setup"]
-    direction LR
-    GH["huggingface/speech-to-speech<br/>commit 1b8347d"]
-    PATCH["patches/0001<br/>uv constraint: wandb 0.16 or newer"]
-    CUDA["nvidia/cuda 12.8.1 cuDNN runtime<br/>Ubuntu 24.04, by digest"]
-    WHEEL["qwentts-cpp-python 0.5.0+cu130<br/>aarch64 wheel, SHA-256 checked"]
-    GHCR["ghcr.io llama.cpp server-cuda13<br/>by digest"]
-    HUB["Hugging Face Hub<br/>revisions in models.lock.json"]
-    SILERO["snakers4/silero-vad<br/>commit 7e30209"]
-  end
-
-  subgraph BUILD["scripts/build.sh"]
-    direction TB
-    B1["fetch-upstream.sh<br/>git checkout + git apply"]
-    B2["upstream Dockerfile.arm64<br/>uv sync, torch 2.11 cu130"]
-    B3["docker/Dockerfile.spark<br/>GB10 overlay"]
-    B1 --> B2 --> B3
-  end
-
-  GH --> B1
-  PATCH --> B1
-  CUDA --> B2
-  WHEEL --> B3
-  B3 --> IMG["image<br/>reachy-voice/s2s-pipeline"]
-
-  HUB --> PROV["provision service<br/>scripts/provision.py"]
-  SILERO --> PROV
-  PROV --> CACHE[("./cache<br/>refs/main pinned")]
-
-  IMG --> UP["docker compose up -d<br/>llama + pipeline, runs offline"]
-  GHCR --> UP
-  CACHE --> UP
-
-  subgraph TEST["scripts/smoke-test.sh"]
-    direction TB
-    T1["isolated project reachy-voice-test<br/>no published port"]
-    T2["offline overlay<br/>internal network only, egress check"]
-    T3["realtime_smoke.py + WAV fixtures<br/>transcript, audio, barge-in"]
-    T1 --> T3
-    T2 --> T3
-  end
-  IMG -.-> TEST
-  CACHE -.-> TEST
-
-  SETUP{{"scripts/setup.sh runs it all:<br/>preflight, build, provision, test, start"}}
-  SETUP -.-> BUILD
-  SETUP -.-> PROV
-  SETUP -.-> TEST
-  SETUP -.-> UP
-```
+The robot plays the audio, moves its head with the speech, and runs any tool
+calls. Everything on the Spark runs on the GB10 GPU from pinned local model files.
 
 ### Technology stack
 
@@ -350,6 +253,7 @@ identical, and the online and offline tests passed.
 | `patches/` | Patches applied to upstream source before building |
 | `scripts/` | `setup.sh`, `build.sh`, `fetch-upstream.sh`, `provision.py`, `smoke-test.sh`, `realtime_smoke.py` |
 | `tests/fixtures/` | WAV fixtures for the Realtime test |
+| `docs/architecture.svg` | The architecture illustration above |
 
 `cache/` (models), `upstream/` (cloned source), `.env` and `tests/output/` are
 created locally and are git-ignored.
