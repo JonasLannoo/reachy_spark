@@ -1,0 +1,21 @@
+From: reachy-voice deployment
+Subject: [PATCH] uv: constrain wandb so the universal lock resolves
+
+Without a uv.lock, `uv sync` resolves every extra. The `nemo` extra pulls
+nemo-toolkit[asr] -> wandb 0.13.0rc1 -> pathtools 0.1.2, whose setup.py imports
+`imp` (removed in Python 3.12), so the upstream Docker build fails on every
+platform (also at v1.1.0). Constraining wandb resolves 329 packages; nothing in
+the default install depends on wandb.
+
+diff --git a/pyproject.toml b/pyproject.toml
+index e4e67775..a1940ce6 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -154,6 +154,7 @@ asyncio_mode = "auto"
+ required-version = ">=0.13.4"
+ package = true
+ prerelease = "allow"
++constraint-dependencies = ["wandb>=0.16"]
+ 
+ [tool.setuptools.packages.find]
+ where = ["src"]

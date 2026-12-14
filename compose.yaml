@@ -1,0 +1,159 @@
+# Reachy Mini local voice backend for NVIDIA DGX Spark.
+#
+# Derived from the upstream huggingface/speech-to-speech docker-compose.yml
+# (llama.cpp + speech-to-speech `serve`). Deployment-level differences:
+#   * llama.cpp uses the ARM64 CUDA 13 image (server-cuda13), pinned by digest,
+#     and loads a pinned GGUF from the shared cache instead of `-hf` (no Hub
+#     access at runtime). It joins only the internal `backend` network: the LLM
+#     endpoint is not published and has no internet egress.
+#   * The pipeline is built in two steps: `pipeline-base` is the upstream
+#     Dockerfile.arm64 on pinned upstream source (+ patches/0001, one uv
+#     constraint line); `pipeline` adds docker/Dockerfile.spark, upstream's
+#     documented DGX Spark step (CUDA 13 ARM64 qwentts-cpp-python wheel for the
+#     default GGML Qwen3-TTS backend). Build with scripts/build.sh.
+#   * The pipeline runs with HF_HUB_OFFLINE=1 against the pre-provisioned cache
+#     and publishes only port 8765 (all host interfaces by default: wired + Wi-Fi). It passes a
+#     placeholder API key because the upstream empty-string key fails with the
+#     openai 3.x SDK.
+# Values come from .env (see .env.example).
+
+name: reachy-voice
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            device_ids: ["0"]
+            capabilities: [gpu]
+
+services:
+  llama:
+    image: ${LLAMA_IMAGE:?set LLAMA_IMAGE in .env}
+    <<: *gpu
+    command:
+      - -m
+      - /models/hub/models--ggml-org--gemma-4-E4B-it-GGUF/snapshots/${GEMMA_GGUF_REVISION:?}/${GEMMA_GGUF_FILE:?}
+      - --alias
+      - ${LLM_ALIAS:-local-gemma}
+      - -ngl
+      - all
+      - -np
+      - "${LLAMA_PARALLEL:-2}"
+      - -c
+      - "${LLAMA_CTX:-65536}"
+      - -fa
+      - "on"
+      - --swa-full
+      - --no-mmproj
+      - --reasoning
+      - "off"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    volumes:
+      - ./cache/huggingface:/models:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  # Upstream image, unchanged Dockerfile.arm64. Build-only (see scripts/build.sh).
+  pipeline-base:
+    profiles: ["build"]
+    image: ${PIPELINE_BASE_IMAGE:-reachy-voice/s2s-upstream:1b8347d}
+    build:
+      context: ./upstream/speech-to-speech
+      dockerfile: Dockerfile.arm64
+
+  pipeline:
+    image: ${PIPELINE_IMAGE:-reachy-voice/s2s-pipeline:1b8347d-spark}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.spark
+      args:
+        BASE_IMAGE: ${PIPELINE_BASE_IMAGE:-reachy-voice/s2s-upstream:1b8347d}
+    <<: *gpu
+    depends_on:
+      llama:
+        condition: service_healthy
+    command:
+      - speech-to-speech
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8765"
+      - --llm_backend
+      - responses-api
+      - --model_name
+      - ${LLM_ALIAS:-local-gemma}
+      - --responses_api_base_url
+      - http://llama:8080/v1
+      # Placeholder: llama.cpp runs without --api-key and ignores it. Upstream
+      # passes "", which the openai 3.x SDK rejects as missing credentials.
+      - --responses_api_api_key
+      - local-no-key
+      - --init_chat_prompt
+      - "You are a helpful assistant"
+      - --qwen3_tts_backend
+      - ${QWEN3_TTS_BACKEND:-ggml}
+    environment:
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+    ports:
+      # 0.0.0.0 (default) = every host interface, so the endpoint follows the
+      # wired and Wi-Fi addresses and still starts when one of them is absent.
+      # Set VOICE_BIND_IP to one address to restrict it (the container then fails
+      # to start while that address is missing).
+      - "${VOICE_BIND_IP:-0.0.0.0}:8765:8765/tcp"
+    volumes:
+      - ./cache:/root/.cache
+    networks:
+      - backend
+      - lan
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/v1/realtime/capabilities', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+      start_period: 60s
+    restart: unless-stopped
+
+  # One-shot asset download (needs internet). Not started by `up`.
+  provision:
+    profiles: ["provision"]
+    image: ${PIPELINE_IMAGE:-reachy-voice/s2s-pipeline:1b8347d-spark}
+    command: ["python", "/deploy/scripts/provision.py"]
+    volumes:
+      - ./cache:/root/.cache
+      - ./models.lock.json:/deploy/models.lock.json:ro
+      - ./scripts:/deploy/scripts:ro
+    networks:
+      - lan
+
+  # Realtime smoke test client. Not started by `up`; see scripts/smoke-test.sh.
+  smoke:
+    profiles: ["test"]
+    image: ${PIPELINE_IMAGE:-reachy-voice/s2s-pipeline:1b8347d-spark}
+    entrypoint: ["python", "/deploy/scripts/realtime_smoke.py"]
+    volumes:
+      - ./scripts:/deploy/scripts:ro
+      - ./tests:/deploy/tests
+    networks:
+      - backend
+
+networks:
+  # LLM <-> pipeline (and test client). No route to the internet or the LAN.
+  backend:
+    internal: true
+  # Pipeline's published port. Bridge network; also used by `provision`.
+  lan: {}

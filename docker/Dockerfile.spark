@@ -1,0 +1,26 @@
+# DGX Spark overlay for the upstream speech-to-speech image (approved patch 2).
+#
+# The upstream image is built unchanged from upstream/speech-to-speech with its
+# own Dockerfile.arm64 (plus the one-line pyproject constraint in
+# patches/0001-uv-constrain-wandb.patch). Its default qwentts-cpp-python wheel
+# (PyPI, CUDA 12.8, compiled for sm_75/86/90/120) aborts on the GB10 (sm_121).
+# This applies upstream's documented DGX Spark step: replace it with the CUDA 13
+# ARM64 wheel from the upstream wheelhouse, without touching other dependencies.
+# See README "CUDA Note for Qwen3-TTS" in huggingface/speech-to-speech.
+ARG BASE_IMAGE=reachy-voice/s2s-upstream:1b8347d
+FROM ${BASE_IMAGE}
+
+ARG QWENTTS_WHEEL_URL=https://huggingface.co/datasets/andito/qwentts-cpp-python-wheels/resolve/c7d8345b0ec4773a64976f322bcd0947d81a205a/whl/cu130/qwentts_cpp_python-0.5.0%2Bcu130-py3-none-manylinux_2_39_aarch64.whl
+ARG QWENTTS_WHEEL_SHA256=eb2bdeaf778e242936cd45254f5654fd74d86202f44350decac7169bf5fe9f18
+
+# The cu130 wheel links libcudart.so.13 / libcublas.so.13. The CUDA 12.8 base
+# image does not have them, but the venv's torch 2.11+cu130 dependencies do.
+ENV LD_LIBRARY_PATH=/usr/src/app/.venv/lib/python3.12/site-packages/nvidia/cu13/lib
+
+RUN set -eux; \
+    whl=/tmp/qwentts_cpp_python-0.5.0+cu130-py3-none-manylinux_2_39_aarch64.whl; \
+    python -c "import urllib.request,sys; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" "$QWENTTS_WHEEL_URL" "$whl"; \
+    echo "$QWENTTS_WHEEL_SHA256  $whl" | sha256sum -c -; \
+    uv pip install --python /usr/src/app/.venv/bin/python --no-deps --reinstall "$whl"; \
+    rm -f "$whl"; \
+    uv pip list --python /usr/src/app/.venv/bin/python | grep -i qwentts

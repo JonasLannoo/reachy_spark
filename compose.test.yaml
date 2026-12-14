@@ -1,0 +1,8 @@
+# Isolated test configuration. Use with a separate project name so the normal
+# stack (and the robot connected to it) is untouched:
+#   docker compose -p reachy-voice-test -f compose.yaml -f compose.test.yaml ...
+# The pipeline publishes no port (the robot cannot reach this instance); the
+# smoke client talks to it over the project's internal `backend` network.
+services:
+  pipeline:
+    ports: !reset []

@@ -1,0 +1,9 @@
+# Offline (egress-blocked) test overlay, applied on top of compose.test.yaml:
+#   docker compose -p reachy-voice-test -f compose.yaml -f compose.test.yaml -f compose.offline.yaml ...
+# Every service is attached only to the `internal: true` backend network, so
+# containers can reach each other (smoke -> pipeline -> llama) but have no route
+# to the internet or the LAN. The host's own networking is not changed.
+services:
+  pipeline:
+    networks: !override
+      - backend

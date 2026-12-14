@@ -1,0 +1,16 @@
+# Model weights and runtime caches (Hugging Face, torch.hub, ...)
+cache/
+models/
+*.gguf
+*.safetensors
+*.onnx
+*.nemo
+
+# Upstream checkout used as the pipeline build context
+upstream/
+
+# Local configuration and test output
+.env
+logs/
+tests/output/
+__pycache__/

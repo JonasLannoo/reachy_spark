@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Build the pipeline image: pinned + patched upstream source, upstream
+# Dockerfile.arm64, then the DGX Spark overlay (docker/Dockerfile.spark).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/fetch-upstream.sh
+docker compose --profile build build pipeline-base
+docker compose build pipeline
+docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' | grep 'reachy-voice/s2s-'
