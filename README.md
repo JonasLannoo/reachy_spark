@@ -178,8 +178,13 @@ the versions of the validated build. If a later build behaves differently, compa
 against it with:
 
 ```bash
-docker run --rm reachy-voice/s2s-pipeline:1b8347d-spark uv pip freeze
+docker run --rm --entrypoint uv reachy-voice/s2s-pipeline:1b8347d-spark pip freeze | diff pins-pipeline-freeze.txt -
 ```
+
+A from-scratch rebuild two days after validation pulled newer patch/minor
+releases of five packages: fastapi, uvicorn, filelock, flatbuffers and
+platformdirs. torch, transformers, the speech packages and all models were
+identical, and the online and offline tests passed.
 
 ## Changes from upstream
 
@@ -250,6 +255,7 @@ The voice pipeline is local, but these Conversation App features are not:
 | Realtime barge-in: old reply `cancelled`/`turn_detected` in 0.66–0.76 s, no late audio, next turn completed | ✅ |
 | Recreated containers with intact caches and egress blocked: same voice test (2 runs) | ✅ |
 | LAN: full Realtime test from another host to the Spark's wired address | ✅ |
+| From-scratch `git clone` + `scripts/setup.sh` (no-cache build, fresh model download), then `smoke-test.sh` online and `--offline` (2026-12-14) | ✅ |
 | Physical robot end to end: microphone, speaker, movement, barge-in on the robot | ⏸ not yet verified; fixture tests do not cover it |
 
 ## License
