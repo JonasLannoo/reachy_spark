@@ -114,7 +114,7 @@ services:
       # wired and Wi-Fi addresses and still starts when one of them is absent.
       # Set VOICE_BIND_IP to one address to restrict it (the container then fails
       # to start while that address is missing).
-      - "${VOICE_BIND_IP:-0.0.0.0}:8765:8765/tcp"
+      - "${VOICE_BIND_IP:-0.0.0.0}:${VOICE_PORT:-8765}:8765/tcp"
     volumes:
       - ./cache:/root/.cache
     networks:

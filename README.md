@@ -120,6 +120,8 @@ connected, other clients get `session_limit_reached`.
   - use the wired address;
   - unplug the cable;
   - add a source-based route for the Wi-Fi address.
+- **Port:** set `VOICE_PORT` in `.env` to publish the endpoint on another host port,
+  and use that port in the robot's URL.
 - **Firewall:** the stack does not change the host firewall. If you run one, allow
   TCP 8765 from the robot.
 

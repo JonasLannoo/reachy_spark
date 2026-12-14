@@ -30,12 +30,13 @@ docker info --format '{{json .Runtimes}}' | grep -q nvidia \
 command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 free_gb=$(df -Pk . | awk 'NR==2 {print int($4/1024/1024)}')
 [ "$free_gb" -ge 60 ] || fail "need about 60 GB free here (images ~16 GB + models ~16 GB + build cache), have ${free_gb} GB"
-if command -v ss >/dev/null && ss -ltnH 'sport = :8765' | grep -q . \
-   && ! docker compose ps --services --status running 2>/dev/null | grep -qx pipeline; then
-  fail "port 8765 is already in use by another program"
-fi
 
 [ -f .env ] || { cp .env.example .env; echo "created .env from .env.example"; }
+PORT=$(sed -n 's/^VOICE_PORT=//p' .env | tail -1); PORT=${PORT:-8765}
+if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" | grep -q . \
+   && ! docker compose ps --services --status running 2>/dev/null | grep -qx pipeline; then
+  fail "port $PORT is already in use by another program (set VOICE_PORT in .env)"
+fi
 
 echo "== build images (first run: roughly 20-40 min)"
 scripts/build.sh
@@ -55,5 +56,5 @@ docker compose ps
 
 echo
 echo "Realtime endpoint. Enter one of these in the Reachy Mini Conversation App"
-echo "(Settings -> Connection -> Local) as <ip>:8765:"
-ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {split($4, a, "/"); printf "  ws://%s:8765/v1/realtime   (%s)\n", a[1], $2}'
+echo "(Settings -> Connection -> Local) as <ip>:$PORT:"
+ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {split($4, a, "/"); printf "  ws://%s:'"$PORT"'/v1/realtime   (%s)\n", a[1], $2}'
