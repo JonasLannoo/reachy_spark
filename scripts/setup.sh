@@ -25,8 +25,6 @@ echo "== preflight"
 command -v docker >/dev/null || fail "docker not found"
 docker info >/dev/null 2>&1 || fail "cannot talk to Docker; add yourself to the docker group (then log in again) or run as root"
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose v2 plugin is required"
-docker info --format '{{json .Runtimes}}' | grep -q nvidia \
-  || fail "the NVIDIA container runtime is not registered with Docker (install nvidia-container-toolkit)"
 command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 free_gb=$(df -Pk . | awk 'NR==2 {print int($4/1024/1024)}')
 [ "$free_gb" -ge 60 ] || fail "need about 60 GB free here (images ~16 GB + models ~16 GB + build cache), have ${free_gb} GB"
@@ -41,6 +39,10 @@ fi
 echo "== build images (first run: roughly 20-40 min)"
 scripts/build.sh
 docker compose pull llama
+
+echo "== GPU inside a container"
+docker compose run --rm --no-deps --entrypoint nvidia-smi llama -L \
+  || fail "containers cannot see the GPU; install/configure nvidia-container-toolkit"
 
 echo "== download pinned models into ./cache (first run: ~16 GB)"
 docker compose --profile provision run --rm provision

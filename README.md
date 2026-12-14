@@ -48,14 +48,14 @@ scripts/setup.sh
 
 `setup.sh` runs these steps, and each can also be run by hand:
 
-1. Preflight checks: arch, Docker, NVIDIA runtime, disk, port 8765.
+1. Preflight checks: arch, Docker, disk, port 8765.
 2. `cp .env.example .env`, if no `.env` exists yet.
 3. `scripts/build.sh`:
    - clones `huggingface/speech-to-speech` at the pinned commit into `upstream/`;
    - applies `patches/`;
    - builds the upstream `Dockerfile.arm64` image, then the Spark overlay
      `docker/Dockerfile.spark`.
-4. `docker compose pull llama`
+4. `docker compose pull llama`, then `nvidia-smi -L` inside a container to check GPU access.
 5. `docker compose --profile provision run --rm provision` downloads the pinned
    models into `./cache`.
 6. `scripts/smoke-test.sh`: the end-to-end voice test, in an isolated project.
