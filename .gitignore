@@ -11,6 +11,8 @@ upstream/
 
 # Local configuration and test output
 .env
+compose.blocks.yaml
+state/
 logs/
 tests/output/
 __pycache__/

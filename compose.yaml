@@ -15,6 +15,10 @@
 #     and publishes only port 8765 (all host interfaces by default: wired + Wi-Fi). It passes a
 #     placeholder API key because the upstream empty-string key fails with the
 #     openai 3.x SDK.
+#   * The llama and pipeline commands below are the defaults. The console's stack
+#     page can replace them with other building blocks (stack/catalog.yaml); it
+#     writes compose.blocks.yaml and sets COMPOSE_FILE in .env so every
+#     `docker compose` command picks the override up.
 # Values come from .env (see .env.example).
 
 name: reachy-voice
@@ -129,16 +133,39 @@ services:
     restart: unless-stopped
 
   # One-shot asset download (needs internet). Not started by `up`.
+  # Downloads the pinned assets of the active building blocks (stack/catalog.yaml);
+  # extra arguments are passed on, e.g. `run --rm provision --blocks gemma4-12b-q4`.
   provision:
     profiles: ["provision"]
     image: ${PIPELINE_IMAGE:-reachy-voice/s2s-pipeline:1b8347d-spark}
-    command: ["python", "/deploy/scripts/provision.py"]
+    entrypoint: ["python", "/deploy/scripts/provision.py"]
     volumes:
       - ./cache:/root/.cache
-      - ./models.lock.json:/deploy/models.lock.json:ro
+      - ./stack:/deploy/stack:ro
+      - ./state:/deploy/state:ro
       - ./scripts:/deploy/scripts:ro
     networks:
       - lan
+
+  # Web console on http://<spark-ip>:${CONSOLE_PORT:-8090}: finds robots on the LAN,
+  # starts and controls their conversation app, and switches the stack's building
+  # blocks (it rewrites compose.blocks.yaml and recreates llama + pipeline through
+  # the Docker socket). Host networking is needed for mDNS discovery.
+  console:
+    image: ${CONSOLE_IMAGE:-reachy-voice/console:1}
+    build:
+      context: ./console
+    network_mode: host
+    environment:
+      PROJECT_DIR: ${PROJECT_DIR:-${PWD}}
+      CONSOLE_PORT: ${CONSOLE_PORT:-8090}
+      CONSOLE_PASSWORD: ${CONSOLE_PASSWORD:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Same path inside and outside, so `docker compose` resolves ./cache etc. correctly.
+      - ${PROJECT_DIR:-${PWD}}:${PROJECT_DIR:-${PWD}}
+    working_dir: ${PROJECT_DIR:-${PWD}}
+    restart: unless-stopped
 
   # Realtime smoke test client. Not started by `up`; see scripts/smoke-test.sh.
   smoke:

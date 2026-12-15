@@ -20,7 +20,10 @@ for a in "$@"; do
   esac
 done
 
-FILES=(-f compose.yaml -f compose.test.yaml)
+FILES=(-f compose.yaml)
+# Building blocks chosen in the console (stack page) override the default commands.
+[ -f compose.blocks.yaml ] && FILES+=(-f compose.blocks.yaml)
+FILES+=(-f compose.test.yaml)
 [ "$OFFLINE" = 1 ] && FILES+=(-f compose.offline.yaml)
 DC=(docker compose -p reachy-voice-test "${FILES[@]}")
 OUT="tests/output/$([ "$OFFLINE" = 1 ] && echo offline || echo online)"
@@ -35,7 +38,11 @@ echo "== starting isolated stack (offline=$OFFLINE)"
 "${DC[@]}" up -d --force-recreate --wait --wait-timeout 900 llama pipeline
 
 echo "== GPU use"
-nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader
+if command -v nvidia-smi >/dev/null; then
+  nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader
+else
+  echo "(nvidia-smi not available here; containers were started with GPU access)"
+fi
 
 if [ "$OFFLINE" = 1 ]; then
   echo "== egress check (must fail)"

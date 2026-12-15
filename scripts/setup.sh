@@ -30,10 +30,20 @@ free_gb=$(df -Pk . | awk 'NR==2 {print int($4/1024/1024)}')
 [ "$free_gb" -ge 60 ] || fail "need about 60 GB free here (images ~16 GB + models ~16 GB + build cache), have ${free_gb} GB"
 
 [ -f .env ] || { cp .env.example .env; echo "created .env from .env.example"; }
+# The console mounts the project at the same absolute path, so record it.
+if ! grep -q '^PROJECT_DIR=' .env; then
+  printf '\n# Absolute path of this checkout (used by the console service)\nPROJECT_DIR=%s\n' "$(pwd)" >> .env
+fi
+mkdir -p state
 PORT=$(sed -n 's/^VOICE_PORT=//p' .env | tail -1); PORT=${PORT:-8765}
 if command -v ss >/dev/null && ss -ltnH "sport = :$PORT" | grep -q . \
    && ! docker compose ps --services --status running 2>/dev/null | grep -qx pipeline; then
   fail "port $PORT is already in use by another program (set VOICE_PORT in .env)"
+fi
+CPORT=$(sed -n 's/^CONSOLE_PORT=//p' .env | tail -1); CPORT=${CPORT:-8090}
+if command -v ss >/dev/null && ss -ltnH "sport = :$CPORT" | grep -q . \
+   && ! docker compose ps --services --status running 2>/dev/null | grep -qx console; then
+  fail "port $CPORT is already in use by another program (set CONSOLE_PORT in .env)"
 fi
 
 echo "== build images (first run: roughly 20-40 min)"
@@ -56,6 +66,9 @@ echo "== start the stack"
 docker compose up -d --wait --wait-timeout 900
 docker compose ps
 
+echo
+echo "Console (robots + voice stack): open one of these in a browser on the same network:"
+ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {split($4, a, "/"); printf "  http://%s:'"$CPORT"'/   (%s)\n", a[1], $2}'
 echo
 echo "Realtime endpoint. Enter one of these in the Reachy Mini Conversation App"
 echo "(Settings -> Connection -> Local) as <ip>:$PORT:"

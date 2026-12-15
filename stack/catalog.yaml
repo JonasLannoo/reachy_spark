@@ -1,0 +1,229 @@
+# Building blocks of the voice stack.
+#
+# The console (http://<spark-ip>:8090/stack.html) lets you pick one block per
+# slot. Applying a selection:
+#   1. downloads the selected blocks' pinned assets (scripts/provision.py),
+#   2. writes compose.blocks.yaml (llama + pipeline commands for the selection),
+#   3. recreates the llama and pipeline containers and waits for them to be healthy.
+#
+# Add a block by copying an entry. Fields:
+#   id, slot, name, description   identification shown in the console
+#   verified                      true only after scripts/smoke-test.sh passed with it
+#   assets                        pinned downloads (same format as common_assets)
+#   requires_extra                speech-to-speech extra missing from the pipeline image;
+#                                 the console shows the block but does not apply it
+#   llama                         (llm slot) model file and llama.cpp flags
+#   pipeline_args                 (stt/tts/turn slots) speech-to-speech `serve` flags
+#   languages                     ISO 639-1 codes the block handles
+#   voices / default_voice        (tts slot) voice names a session can select
+#
+# Asset formats:
+#   {type: hf, repo_id, revision, allow_patterns?}   -> ./cache/huggingface, refs/main pinned
+#   {type: torch_hub, repo, commit, ref_used_by_code} -> ./cache/torch/hub/<owner>_<repo>_<ref>
+
+version: 1
+
+slots:
+  llm:
+    title: Language model
+    description: Writes Reachy's replies and decides on tool calls. Runs in llama.cpp (llama container, internal network only).
+  stt:
+    title: Speech-to-text
+    description: Turns your speech into text.
+  tts:
+    title: Text-to-speech
+    description: Speaks Reachy's reply. Decides which voices and languages the robot pages offer.
+  turn:
+    title: Turn-taking
+    description: Decides when you have finished speaking. Silero VAD always runs; Smart Turn adds an end-of-turn model.
+
+defaults:
+  llm: gemma4-e4b-q4
+  stt: parakeet-tdt-v3
+  tts: qwen3-customvoice-1.7b
+  turn: silero-smart-turn
+
+# Always provisioned, whatever the selection.
+common_assets:
+  - type: torch_hub
+    repo: snakers4/silero-vad
+    commit: 7e30209a3e901f9842f81b225f3e93d8199902b1
+    tag: v6.2.1
+    ref_used_by_code: master
+    used_by: Silero VAD, loaded with torch.hub.load('snakers4/silero-vad:master')
+
+blocks:
+  # ------------------------------------------------------------------ LLM
+  - id: gemma4-e4b-q4
+    slot: llm
+    name: Gemma 4 E4B Instruct · Q4_0
+    description: Small and fast (≈60 tokens/s). The validated default.
+    verified: true
+    size_gb: 4.6
+    vram_gb: 7
+    license: apache-2.0
+    languages: multilingual
+    assets:
+      - {type: hf, repo_id: ggml-org/gemma-4-E4B-it-GGUF, revision: 8903cb408c7df39cde2ed15fac397e6d7be92951,
+         allow_patterns: [gemma-4-E4B-it-Q4_0.gguf, README.md]}
+    llama:
+      model: ggml-org/gemma-4-E4B-it-GGUF@8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf
+      args: [-np, "2", -c, "65536", -fa, "on", --swa-full, --no-mmproj, --reasoning, "off"]
+
+  - id: gemma4-e4b-q8
+    slot: llm
+    name: Gemma 4 E4B Instruct · Q8_0
+    description: Same model at higher precision. Slightly better answers, a bit slower.
+    verified: false
+    size_gb: 8.0
+    vram_gb: 11
+    license: apache-2.0
+    languages: multilingual
+    assets:
+      - {type: hf, repo_id: ggml-org/gemma-4-E4B-it-GGUF, revision: 8903cb408c7df39cde2ed15fac397e6d7be92951,
+         allow_patterns: [gemma-4-E4B-it-Q8_0.gguf, README.md]}
+    llama:
+      model: ggml-org/gemma-4-E4B-it-GGUF@8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q8_0.gguf
+      args: [-np, "2", -c, "65536", -fa, "on", --swa-full, --no-mmproj, --reasoning, "off"]
+
+  - id: gemma4-12b-q4
+    slot: llm
+    name: Gemma 4 12B Instruct · Q4_0
+    description: Dense 12B model. Better language quality and tool use, slower replies.
+    verified: false
+    size_gb: 7.2
+    vram_gb: 12
+    license: apache-2.0
+    languages: multilingual
+    assets:
+      - {type: hf, repo_id: ggml-org/gemma-4-12B-it-GGUF, revision: 501d13dba70e3c02b1b12c78fd9e6b08ad413960,
+         allow_patterns: [gemma-4-12B-it-Q4_0.gguf, README.md]}
+    llama:
+      model: ggml-org/gemma-4-12B-it-GGUF@501d13dba70e3c02b1b12c78fd9e6b08ad413960/gemma-4-12B-it-Q4_0.gguf
+      args: [-np, "2", -c, "65536", -fa, "on", --swa-full, --no-mmproj, --reasoning, "off"]
+
+  - id: gemma4-26b-a4b-q4
+    slot: llm
+    name: Gemma 4 26B-A4B Instruct · Q4_0
+    description: Mixture of experts with about 4B active parameters per token. Best quality here, still fast.
+    verified: false
+    size_gb: 14.6
+    vram_gb: 20
+    license: apache-2.0
+    languages: multilingual
+    assets:
+      - {type: hf, repo_id: ggml-org/gemma-4-26B-A4B-it-GGUF, revision: 1ca99aae748b4b01f609fa51eb23682ee5f00b85,
+         allow_patterns: [gemma-4-26B-A4B-it-Q4_0.gguf, README.md]}
+    llama:
+      model: ggml-org/gemma-4-26B-A4B-it-GGUF@1ca99aae748b4b01f609fa51eb23682ee5f00b85/gemma-4-26B-A4B-it-Q4_0.gguf
+      args: [-np, "2", -c, "65536", -fa, "on", --swa-full, --no-mmproj, --reasoning, "off"]
+
+  # ------------------------------------------------------------------ STT
+  - id: parakeet-tdt-v3
+    slot: stt
+    name: NVIDIA Parakeet TDT 0.6B v3
+    description: Fast multilingual speech recognition (25 European languages). The validated default.
+    verified: true
+    size_gb: 2.5
+    license: cc-by-4.0
+    languages: [bg, hr, cs, da, nl, en, et, fi, fr, de, el, hu, it, lv, lt, mt, pl, pt, ro, sk, sl, es, sv, ru, uk]
+    assets:
+      - {type: hf, repo_id: nvidia/parakeet-tdt-0.6b-v3, revision: 541d1f99c6b0c3cd0b11a95167540bb8edefd82b}
+    pipeline_args: [--stt, parakeet-tdt, --parakeet_tdt_model_name, nvidia/parakeet-tdt-0.6b-v3]
+
+  - id: whisper-large-v3-turbo
+    slot: stt
+    name: OpenAI Whisper large-v3-turbo
+    description: Whisper through transformers. Many more languages, slower than Parakeet.
+    verified: false
+    size_gb: 1.6
+    license: mit
+    languages: [en, zh, de, es, ru, ko, fr, ja, pt, tr, pl, ca, nl, ar, sv, it, id, hi, fi, vi, he, uk, el, ms, cs, ro, da, hu, ta, no, th, ur, hr, bg, lt, la, mi, ml, cy, sk, te, fa, lv, bn, sr, az, sl, kn, et, mk, br, eu, is, hy, ne, mn, bs, kk, sq, sw, gl, mr, pa, si, km, sn, yo, so, af, oc, ka, be, tg, sd, gu, am, yi, lo, uz, fo, ht, ps, tk, nn, mt, sa, lb, my, bo, tl, mg, as, tt, haw, ln, ha, ba, jw, su, yue]
+    assets:
+      - {type: hf, repo_id: openai/whisper-large-v3-turbo, revision: 41f01f3fe87f28c78e2fbf8b568835947dd65ed9,
+         allow_patterns: ["*.json", "*.txt", model.safetensors]}
+    pipeline_args: [--stt, whisper, --stt_model_name, openai/whisper-large-v3-turbo, --stt_torch_dtype, float16, --language, auto]
+
+  # ------------------------------------------------------------------ TTS
+  - id: qwen3-customvoice-1.7b
+    slot: tts
+    name: Qwen3-TTS 12Hz 1.7B CustomVoice · GGML
+    description: Natural, expressive, streams while it generates. 9 voices, 10 languages (no Dutch). The validated default.
+    verified: true
+    size_gb: 4.2
+    license: apache-2.0
+    languages: [zh, en, ja, ko, de, fr, ru, pt, es, it]
+    voices: [Aiden, Ryan, Vivian, Serena, Dylan, Eric, Uncle_Fu, Ono_Anna, Sohee]
+    default_voice: Aiden
+    assets:
+      - {type: hf, repo_id: Serveurperso/Qwen3-TTS-GGUF, revision: b7ee2e8c7459c3bea99da23e3d178125a7d1713c,
+         allow_patterns: [qwen-talker-1.7b-customvoice-BF16.gguf, qwen-tokenizer-12hz-BF16.gguf, README.md]}
+    pipeline_args: [--tts, qwen3, --qwen3_tts_backend, ggml, --qwen3_tts_speaker, Aiden]
+
+  - id: facebook-mms
+    slot: tts
+    name: Facebook MMS-TTS (VITS)
+    description: One small model per language, including Dutch. Sounds robotic; non-commercial licence. Provisioned for en, nl, fr, de.
+    verified: false
+    size_gb: 0.6
+    license: cc-by-nc-4.0
+    languages: [en, nl, fr, de]
+    voices: []
+    assets:
+      - {type: hf, repo_id: facebook/mms-tts-eng, revision: c71de0fe7204c83f1c10820a7d696d0b450048ba, allow_patterns: ["*.json", model.safetensors]}
+      - {type: hf, repo_id: facebook/mms-tts-nld, revision: 7ef77f585e013777d4182caa14e0529a13e506e0, allow_patterns: ["*.json", model.safetensors]}
+      - {type: hf, repo_id: facebook/mms-tts-fra, revision: 5806d92d6247218c0e81e5f1a7462f6f636f70a2, allow_patterns: ["*.json", model.safetensors]}
+      - {type: hf, repo_id: facebook/mms-tts-deu, revision: 5cbe521869fcf9da4b2b3e85d7810e3005a121dc, allow_patterns: ["*.json", model.safetensors]}
+    pipeline_args: [--tts, facebookMMS, --tts_language, en]
+
+  - id: omnivoice
+    slot: tts
+    name: OmniVoice (k2-fsa)
+    description: Hundreds of languages including Dutch, voice cloning from a reference clip. Non-commercial weights.
+    verified: false
+    requires_extra: omnivoice
+    license: cc-by-nc-4.0
+    languages: multilingual
+    pipeline_args: [--tts, omnivoice]
+
+  - id: supertonic
+    slot: tts
+    name: Supertonic
+    description: Very fast ONNX TTS with Dutch among its languages.
+    verified: false
+    requires_extra: supertonic
+    languages: multilingual
+    pipeline_args: [--tts, supertonic]
+
+  - id: kokoro
+    slot: tts
+    name: Kokoro 82M
+    description: Small, good-sounding English-centred TTS (no Dutch).
+    verified: false
+    requires_extra: kokoro
+    license: apache-2.0
+    languages: [en, es, fr, hi, it, ja, pt, zh]
+    pipeline_args: [--tts, kokoro]
+
+  # ------------------------------------------------------------------ Turn-taking
+  - id: silero-smart-turn
+    slot: turn
+    name: Silero VAD + Smart Turn v3.2
+    description: Waits for Smart Turn to judge that you have finished before answering. The validated default.
+    verified: true
+    size_gb: 0.01
+    license: bsd-2-clause
+    languages: multilingual
+    assets:
+      - {type: hf, repo_id: pipecat-ai/smart-turn-v3, revision: f766f81d3cfdf7737ac64aad813d91bbfd56bf93,
+         allow_patterns: [smart-turn-v3.2-cpu.onnx, README.md]}
+    pipeline_args: []
+
+  - id: silero-only
+    slot: turn
+    name: Silero VAD only
+    description: Ends your turn after a fixed silence. Reacts faster, interrupts you more often.
+    verified: false
+    license: mit
+    languages: multilingual
+    pipeline_args: [--no_smart_turn]

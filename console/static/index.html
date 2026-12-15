@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robots · Reachy Spark</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="dot"></span>Reachy Spark</div>
+    <nav>
+      <a href="index.html" data-page="robots">Robots</a>
+      <a href="stack.html" data-page="stack">Voice stack</a>
+    </nav>
+    <div class="right" id="endpoint"></div>
+  </header>
+
+  <main>
+    <div class="row spread">
+      <div>
+        <h1>Robots on the network</h1>
+        <p class="lead">Reachy Mini robots that announce themselves on this network. Pick one to start a conversation with this Spark's voice stack.</p>
+      </div>
+      <div class="row">
+        <span class="muted small" id="last-refresh"></span>
+        <button class="primary" id="refresh">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div id="mdns-warning"></div>
+    <div class="grid cards" id="robots"></div>
+
+    <div class="grid two section">
+      <div class="panel">
+        <h2>Robot not in the list?</h2>
+        <p class="muted small">Robots are found with mDNS. Some networks (campus and guest Wi-Fi) block it; then add the robot by its address. It is shown in the Reachy Mini app or on your router.</p>
+        <form id="add-form" class="row">
+          <input type="text" id="add-host" placeholder="IP address, e.g. 10.15.1.23" required style="flex:1;min-width:200px">
+          <input type="number" id="add-port" value="8000" min="1" max="65535" style="width:96px" title="Daemon port">
+          <button type="submit">Add robot</button>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>This Spark</h2>
+        <div id="spark-info" class="small"></div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="index.js"></script>
+</body>
+</html>

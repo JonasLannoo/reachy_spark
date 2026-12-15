@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot · Reachy Spark</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="dot"></span>Reachy Spark</div>
+    <nav>
+      <a href="index.html" data-page="robots">Robots</a>
+      <a href="stack.html" data-page="stack">Voice stack</a>
+    </nav>
+    <div class="right" id="rpc-state"></div>
+  </header>
+
+  <main>
+    <a href="index.html" class="small">← All robots</a>
+    <div class="row spread" style="margin-top:8px">
+      <div class="row" id="robot-title"></div>
+      <div class="row" id="robot-badges"></div>
+    </div>
+
+    <!-- ===== Connection ===== -->
+    <div class="panel section" id="connect-panel">
+      <div class="row spread">
+        <div>
+          <h2>Conversation with this Spark</h2>
+          <div id="backend-line" class="muted small">Checking…</div>
+        </div>
+        <div class="row">
+          <label class="field" style="min-width:230px">Spark address the robot uses
+            <select id="spark-host"></select>
+          </label>
+          <button class="primary big" id="connect">▶ Start conversation</button>
+        </div>
+      </div>
+      <div id="connect-job"></div>
+    </div>
+
+    <div class="tabs" id="tabs">
+      <button data-tab="conversation" class="active">Conversation</button>
+      <button data-tab="persona">Personality &amp; voice</button>
+      <button data-tab="behaviour">Behaviour</button>
+      <button data-tab="memory">Memory</button>
+      <button data-tab="robot">Robot controls</button>
+      <button data-tab="advanced">Advanced</button>
+    </div>
+
+    <!-- ===== Conversation ===== -->
+    <section class="tab active" id="tab-conversation">
+      <div class="grid two">
+        <div class="panel">
+          <div class="row spread">
+            <h2>Live transcript</h2>
+            <span id="turn-state" class="chip">–</span>
+          </div>
+          <div class="transcript" id="transcript"></div>
+          <p class="muted small" id="transcript-empty">Speak to the robot; the conversation appears here.</p>
+        </div>
+        <div class="panel">
+          <h2>Controls</h2>
+          <div class="row">
+            <button class="toggle" id="mic">🎤 Microphone on</button>
+            <button id="interrupt">✋ Interrupt Reachy</button>
+          </div>
+          <hr>
+          <label class="field">Make Reachy say something
+            <textarea id="say-text" placeholder="Hello! I am running fully on the DGX Spark." style="min-height:70px"></textarea>
+          </label>
+          <div class="row" style="margin-top:8px"><button class="primary" id="say">💬 Say it</button></div>
+          <hr>
+          <dl class="kv" id="conv-status"></dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Personality & voice ===== -->
+    <section class="tab" id="tab-persona">
+      <div class="grid two">
+        <div class="panel">
+          <h2>Personality</h2>
+          <label class="field">Active personality <select id="persona-select"></select></label>
+          <div class="row" style="margin-top:10px">
+            <button class="primary" id="persona-apply">Use this personality</button>
+            <label class="check"><input type="checkbox" id="persona-persist"> also at next start</label>
+          </div>
+          <p class="muted small" id="persona-startup"></p>
+        </div>
+        <div class="panel">
+          <h2>Voice</h2>
+          <label class="field">Voice <select id="voice-select"></select></label>
+          <p class="muted small" id="voice-note"></p>
+          <div class="row">
+            <button class="primary" id="voice-apply">Use for this conversation</button>
+            <button id="voice-save">Save for this personality</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Language</h2>
+          <label class="field">Conversation language <select id="language-select"></select></label>
+          <div class="row" style="margin-top:8px">
+            <label class="check"><input type="radio" name="lang-scope" value="all" checked> all personalities</label>
+            <label class="check"><input type="radio" name="lang-scope" value="profile"> only this personality</label>
+          </div>
+          <p class="muted small" id="language-note"></p>
+          <button class="primary" id="language-apply">Set language</button>
+        </div>
+      </div>
+
+      <div class="panel section">
+        <div class="row spread">
+          <h2>Edit personalities</h2>
+          <div class="row">
+            <select id="edit-select"></select>
+            <button id="edit-new">＋ New</button>
+          </div>
+        </div>
+        <div class="grid two">
+          <label class="field">Name <input type="text" id="edit-name" placeholder="my_flemish_reachy"></label>
+          <label class="field">Voice <select id="edit-voice"></select></label>
+        </div>
+        <label class="field section">Instructions (system prompt)
+          <textarea id="edit-instructions" style="min-height:160px"></textarea></label>
+        <label class="field section">Greeting (optional)
+          <input type="text" id="edit-greeting"></label>
+        <label class="field section">Tools, one per line
+          <textarea id="edit-tools" style="min-height:90px" class="mono"></textarea></label>
+        <div class="row section">
+          <button class="primary" id="edit-save">Save personality</button>
+          <button class="danger" id="edit-delete">Delete</button>
+          <span class="muted small" id="edit-note"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Behaviour ===== -->
+    <section class="tab" id="tab-behaviour">
+      <div class="grid two">
+        <div class="panel">
+          <h2>Gestures while speaking</h2>
+          <label class="check"><input type="checkbox" id="gestures-enabled"> Move the head along with speech</label>
+          <label class="field section">How often
+            <select id="gestures-level">
+              <option value="when_necessary">Only when necessary</option>
+              <option value="when_sure">When sure (default)</option>
+              <option value="when_unsure">Also when unsure</option>
+              <option value="every_sentence">Every sentence</option>
+            </select>
+          </label>
+        </div>
+        <div class="panel">
+          <h2>Listening on the robot</h2>
+          <label class="check"><input type="checkbox" id="local-vad"> Detect speech on the robot (local VAD)</label><br>
+          <label class="check section"><input type="checkbox" id="local-barge"> Let me interrupt Reachy on the robot (local barge-in)</label>
+          <p class="muted small" id="speech-note"></p>
+        </div>
+        <div class="panel">
+          <h2>Camera</h2>
+          <label class="check"><input type="checkbox" id="vision-enabled"> Let Reachy use its camera</label>
+          <p class="muted small" id="vision-note">The default Gemma deployment is text-only, so the camera tool cannot describe images.</p>
+        </div>
+        <div class="panel">
+          <h2>Memory</h2>
+          <label class="check"><input type="checkbox" id="memory-enabled"> Remember facts between conversations</label>
+          <p class="muted small">See and edit the facts on the Memory tab.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Memory ===== -->
+    <section class="tab" id="tab-memory">
+      <div class="panel">
+        <div class="row spread">
+          <h2>What Reachy remembers</h2>
+          <div class="row">
+            <button id="memory-reload">↻ Reload</button>
+            <button class="danger" id="memory-clear">Forget everything</button>
+          </div>
+        </div>
+        <div id="memory-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== Robot controls (REST) ===== -->
+    <section class="tab" id="tab-robot">
+      <p class="muted small">These controls use the robot daemon's REST API directly (http://robot:8000/api). They work even when no app is running.</p>
+      <div class="grid two">
+        <div class="panel">
+          <div class="row spread"><h2>Robot</h2><button class="ghost" id="daemon-reload">↻</button></div>
+          <dl class="kv" id="daemon-status"></dl>
+          <div class="row section">
+            <button id="wake-up">☀ Wake up</button>
+            <button id="go-sleep">🌙 Go to sleep</button>
+          </div>
+          <div class="row section">
+            <button id="daemon-start">Start daemon</button>
+            <button id="daemon-restart">Restart daemon</button>
+            <button class="danger" id="daemon-stop">Stop daemon</button>
+          </div>
+          <hr>
+          <h3>Motors</h3>
+          <div class="row">
+            <span id="motor-mode" class="chip">–</span>
+            <button data-motor="enabled">Stiff (enabled)</button>
+            <button data-motor="gravity_compensation">Soft (gravity compensation)</button>
+            <button class="danger" data-motor="disabled">Limp (disabled)</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Head, body and antennas</h2>
+          <div class="sliders" id="pose-sliders"></div>
+          <div class="row section">
+            <label class="field" style="width:120px">Duration (s) <input type="number" id="move-duration" value="1" min="0.2" max="10" step="0.1"></label>
+            <label class="field">Motion
+              <select id="move-interp">
+                <option value="minjerk">Smooth</option><option value="ease_in_out">Ease in/out</option>
+                <option value="linear">Linear</option><option value="cartoon">Cartoon</option>
+              </select></label>
+          </div>
+          <div class="row section">
+            <button class="primary" id="move-go">Move</button>
+            <button id="move-center">Center</button>
+            <button class="danger" id="move-stop">Stop moves</button>
+          </div>
+          <hr>
+          <h3>Live position</h3>
+          <dl class="kv" id="live-state"></dl>
+        </div>
+
+        <div class="panel">
+          <h2>Sound</h2>
+          <div class="sliders">
+            <span>Speaker</span><input type="range" id="vol-speaker" min="0" max="100"><output id="vol-speaker-v"></output>
+            <span>Microphone</span><input type="range" id="vol-mic" min="0" max="100"><output id="vol-mic-v"></output>
+          </div>
+          <div class="row section">
+            <button id="test-sound">🔔 Test sound</button>
+            <select id="sound-select" style="min-width:160px"></select>
+            <button id="sound-play">▶ Play</button>
+            <button id="sound-stop">■ Stop</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Emotions (recorded moves)</h2>
+          <div class="row">
+            <input type="text" id="dataset" value="pollen-robotics/reachy-mini-emotions-library" style="flex:1">
+            <button id="dataset-list">List</button>
+          </div>
+          <p class="muted small">The robot needs this dataset in its cache (downloaded once with internet).</p>
+          <div class="row" id="moves" style="max-height:220px;overflow:auto"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Apps on the robot</h2>
+          <dl class="kv" id="app-status"></dl>
+          <div class="row section">
+            <select id="app-select" style="min-width:220px"></select>
+            <button id="app-start">Start</button>
+            <button id="app-restart">Restart current</button>
+            <button class="danger" id="app-stop">Stop current</button>
+          </div>
+          <div class="row section">
+            <span class="small">Start automatically on wake-up:</span>
+            <select id="startup-select"></select>
+            <button id="startup-save">Save</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Name</h2>
+          <div class="row">
+            <input type="text" id="robot-name" style="flex:1" maxlength="64">
+            <button id="robot-name-save">Rename</button>
+          </div>
+          <p class="muted small">The new name is announced on the network.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Advanced ===== -->
+    <section class="tab" id="tab-advanced">
+      <div class="grid two">
+        <div class="panel">
+          <h2>JSON-RPC (conversation app)</h2>
+          <label class="field">Method <input type="text" id="raw-method" list="rpc-methods" value="conversation.status"></label>
+          <datalist id="rpc-methods"></datalist>
+          <label class="field section">Params (JSON) <textarea id="raw-params" class="mono" style="min-height:70px">{}</textarea></label>
+          <div class="row section"><button class="primary" id="raw-rpc">Send</button></div>
+          <pre class="log" id="raw-rpc-out" style="min-height:60px"></pre>
+        </div>
+        <div class="panel">
+          <h2>REST (robot daemon)</h2>
+          <div class="row">
+            <select id="raw-verb"><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select>
+            <span class="mono">/api/</span><input type="text" id="raw-path" value="daemon/status" style="flex:1">
+          </div>
+          <label class="field section">Body (JSON, optional) <textarea id="raw-body" class="mono" style="min-height:70px"></textarea></label>
+          <div class="row section"><button class="primary" id="raw-rest">Send</button></div>
+          <pre class="log" id="raw-rest-out" style="min-height:60px"></pre>
+        </div>
+      </div>
+      <div class="panel section">
+        <h2>Live events</h2>
+        <pre class="log" id="events" style="max-height:260px"></pre>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirm"><p id="confirm-text"></p><div class="row"><button class="primary" id="confirm-yes">Yes</button><button id="confirm-no">Cancel</button></div></dialog>
+  <script type="module" src="robot.js"></script>
+</body>
+</html>
