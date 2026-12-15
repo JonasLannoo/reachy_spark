@@ -12,13 +12,15 @@
 #     documented DGX Spark step (CUDA 13 ARM64 qwentts-cpp-python wheel for the
 #     default GGML Qwen3-TTS backend). Build with scripts/build.sh.
 #   * The pipeline runs with HF_HUB_OFFLINE=1 against the pre-provisioned cache
-#     and publishes only port 8765 (all host interfaces by default: wired + Wi-Fi). It passes a
-#     placeholder API key because the upstream empty-string key fails with the
-#     openai 3.x SDK.
-#   * The llama and pipeline commands below are the defaults. The console's stack
-#     page can replace them with other building blocks (stack/catalog.yaml); it
-#     writes compose.blocks.yaml and sets COMPOSE_FILE in .env so every
-#     `docker compose` command picks the override up.
+#     and publishes only its Realtime port (VOICE_PORT, all host interfaces by
+#     default: wired + Wi-Fi). It passes a placeholder API key because the
+#     upstream empty-string key fails with the openai 3.x SDK.
+#   * llama + pipeline form one voice stack (profile "stack"). `docker compose up -d`
+#     starts only the console. The console starts one stack per robot as project
+#     reachy-voice-<robot> on its own port, with the robot's building blocks in
+#     state/stacks/<robot>/compose.blocks.yaml (see stack/catalog.yaml). The
+#     commands below are the defaults. To run one stack by hand on VOICE_PORT:
+#     `docker compose --profile stack up -d`.
 # Values come from .env (see .env.example).
 
 name: reachy-voice
@@ -34,6 +36,7 @@ x-gpu: &gpu
 
 services:
   llama:
+    profiles: ["stack"]
     image: ${LLAMA_IMAGE:?set LLAMA_IMAGE in .env}
     <<: *gpu
     command:
@@ -78,6 +81,7 @@ services:
       dockerfile: Dockerfile.arm64
 
   pipeline:
+    profiles: ["stack"]
     image: ${PIPELINE_IMAGE:-reachy-voice/s2s-pipeline:1b8347d-spark}
     build:
       context: .
@@ -148,9 +152,10 @@ services:
       - lan
 
   # Web console on http://<spark-ip>:${CONSOLE_PORT:-8090}: finds robots on the LAN,
-  # starts and controls their conversation app, and switches the stack's building
-  # blocks (it rewrites compose.blocks.yaml and recreates llama + pipeline through
-  # the Docker socket). Host networking is needed for mDNS discovery.
+  # starts one voice stack per robot (llama + pipeline as project
+  # reachy-voice-<robot>, through the Docker socket), connects and controls the
+  # robot's conversation app, and edits each stack's building blocks.
+  # Host networking is needed for mDNS discovery.
   console:
     image: ${CONSOLE_IMAGE:-reachy-voice/console:1}
     build:

@@ -110,6 +110,41 @@ async def bridge(browser_ws: Any, robot: dict[str, Any], settings: Settings) -> 
             pass
 
 
+# ---------------------------------------------------------------------- keeping the robot in sync with its stack
+async def align_voice_language(job: Job, robot: dict[str, Any], settings: Settings, summary: dict[str, Any]) -> str:
+    """If the stack's TTS/STT cannot do the robot's current voice or language, switch to ones it can."""
+    notes = []
+    voices = summary.get("voices") or []
+    current = (await rpc_call(robot, settings, "voices.current", timeout=10)).get("voice")
+    if voices and current not in voices:
+        new_voice = summary.get("default_voice") or voices[0]
+        await rpc_call(robot, settings, "voices.apply", {"voice": new_voice}, timeout=20)
+        notes.append(f"voice {current} → {new_voice}")
+    languages = summary.get("languages") or []
+    language = (await rpc_call(robot, settings, "language.get", timeout=10)).get("language")
+    if languages and language not in (None, "auto") and language not in languages:
+        await rpc_call(robot, settings, "language.set", {"language": "auto", "scope": "all"}, timeout=20)
+        notes.append(f"language {language} → automatic")
+    detail = ", ".join(notes) if notes else "voice and language already supported"
+    job.write(f"robot settings: {detail}")
+    return detail
+
+
+async def sync_robot(job: Job, stack: dict[str, Any], settings: Settings, stacks: Stacks) -> None:
+    """After a stack (re)start: reconnect the robot's app to it and align voice/language."""
+    robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}
+    step = job.step(f"Update robot {stack['name']}")
+    try:
+        await rpc_call(robot, settings, "conversation.status", timeout=5)
+    except (OSError, websockets.WebSocketException, TimeoutError, RpcError):
+        job.finish_step(step, "warning", "the robot's app is not reachable now; open the robot to connect it")
+        return
+    host = source_address_towards(robot["host"])
+    await rpc_call(robot, settings, "backend.config", {"hf_mode": "local", "hf_host": host, "hf_port": stack["port"]}, timeout=20)
+    detail = await align_voice_language(job, robot, settings, stacks.summary(stack["selection"]))
+    job.finish_step(step, detail=f"reconnected to ws://{host}:{stack['port']}/v1/realtime; {detail}")
+
+
 # ---------------------------------------------------------------------- connect flow
 async def find_conversation_app(robot: dict[str, Any], settings: Settings) -> str | None:
     code, data = await rest(robot, "GET", "apps/list-available/installed")
@@ -154,14 +189,12 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
         raise JobFailed("the conversation app is not installed on this robot; install it from the Reachy Mini app store")
     job.finish_step(step, detail=app_name)
 
-    step = job.step("Prepare this robot's own voice stack")
+    step = job.step("Start this robot's voice stack")
     existing = stacks.stack_for_robot(robot)
-    if existing is None:
-        job.write("first connection: creating a stack with the shared stack's building blocks")
     stack = await stacks.ensure_robot_stack(job, robot)
     voice_port = stack["port"]
     job.finish_step(step, detail=f"{stack['project']} on port {voice_port}"
-                    + (" (new; the first start takes a minute)" if existing is None else ""))
+                    + (" (new, from the default configuration)" if existing is None else ""))
 
     step = job.step("Start the conversation app")
     _, current = await rest(robot, "GET", "apps/current-app-status")
@@ -225,4 +258,10 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
         state = (app_status or {}).get("backend_connection_state")
         error = (app_status or {}).get("backend_error")
         job.finish_step(step, "warning", f"not connected yet (state {state}{', ' + error if error else ''})")
+
+    step = job.step("Match the robot's voice and language to the stack")
+    try:
+        job.finish_step(step, detail=await align_voice_language(job, robot, settings, stacks.summary(stack["selection"])))
+    except (OSError, websockets.WebSocketException, TimeoutError, RpcError) as exc:
+        job.finish_step(step, "warning", f"could not check: {exc}")
     return {"app": app_name, "spark_host": host, "voice_port": voice_port, "stack": stack["id"], "status": app_status}

@@ -7,7 +7,7 @@ Runs inside the pipeline image (it needs huggingface_hub and internet access):
     docker compose --profile provision run --rm provision --all             # every runnable block
 
 Assets come from stack/catalog.yaml: the ``common_assets`` plus the assets of
-the selected blocks. The default selection is the shared stack's, from
+the selected blocks. The default selection is the console's default configuration, from
 state/stacks.json (written by the console), or else the catalog defaults.
 The console passes --blocks for robot stacks.
 
@@ -86,11 +86,11 @@ def selected_block_ids(catalog: dict, args: argparse.Namespace) -> list[str]:
     if args.blocks:
         ids = [s.strip() for s in args.blocks.split(",") if s.strip()]
     else:
-        # The shared stack's selection (written by the console), else the catalog defaults.
+        # The default configuration (written by the console), else the catalog defaults.
         selection = dict(catalog["defaults"])
         if STACKS.exists():
-            shared = json.loads(STACKS.read_text()).get("stacks", {}).get("shared", {})
-            selection.update(shared.get("selection", {}))
+            default = json.loads(STACKS.read_text()).get("stacks", {}).get("default", {})
+            selection.update(default.get("selection", {}))
         ids = list(selection.values())
     unknown = [i for i in ids if i not in blocks]
     if unknown:

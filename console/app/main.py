@@ -20,12 +20,13 @@ from .config import load_settings
 from .discovery import Discovery
 from .jobs import JobRunner
 from .netutil import host_ipv4_addresses, source_address_towards
-from .stack import SHARED, Stacks, StackError, host_memory_gb
+from .stack import DEFAULT, Stacks, StackError, cleanup_legacy_shared, host_memory_gb
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = load_settings()
 settings.state_dir.mkdir(parents=True, exist_ok=True)
 discovery = Discovery(settings.state_dir, settings.daemon_port)
+cleanup_legacy_shared(settings)
 stacks = Stacks(settings)
 jobs = JobRunner()
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -84,7 +85,7 @@ async def info() -> dict[str, Any]:
         "spark_addresses": host_ipv4_addresses(),
         "voice_port": settings.voice_port,
         "app_port": settings.app_port,
-        "shared_stack": stacks.summary(stacks.get(SHARED)["selection"]),
+        "default_config": stacks.summary(stacks.get(DEFAULT)["selection"]),
         "password_protected": bool(settings.password),
         "mdns_error": discovery.mdns_error,
     }
@@ -124,20 +125,22 @@ async def remove_robot(robot_id: str) -> dict[str, Any]:
     return {"removed": discovery.remove(robot_id)}
 
 
-def _robot_stack(robot: dict[str, Any]) -> dict[str, Any]:
-    """The robot's own stack, or what it will get on its first Start conversation."""
+async def _robot_stack(robot: dict[str, Any]) -> dict[str, Any]:
+    """The robot's own stack, or what it will get from the default configuration."""
     stack = stacks.stack_for_robot(robot)
     if stack is None:
-        selection = stacks.get(SHARED)["selection"]
-        return {"exists": False, "summary": stacks.summary(selection)}
+        return {"exists": False, "running": False, "summary": stacks.summary(stacks.get(DEFAULT)["selection"])}
+    status = await stacks.status(stack["id"])
+    shown = stack.get("running_selection") if status["running"] and stack.get("running_selection") else stack["selection"]
     return {"exists": True, "id": stack["id"], "name": stack["name"], "port": stack["port"],
-            "project": stack["project"], "summary": stacks.summary(stack["selection"])}
+            "project": stack["project"], "running": status["running"], "state": status["state"],
+            "pending_changes": stack.get("pending_changes", False), "summary": stacks.summary(shown)}
 
 
 @app.get("/api/robots/{robot_id}")
 async def robot_detail(robot_id: str) -> dict[str, Any]:
     robot = await discovery.probe(_robot(robot_id))
-    return {**robot, "suggested_spark_address": source_address_towards(robot["host"]), "stack": _robot_stack(robot)}
+    return {**robot, "suggested_spark_address": source_address_towards(robot["host"]), "stack": await _robot_stack(robot)}
 
 
 @app.post("/api/robots/{robot_id}/connect")
@@ -226,13 +229,43 @@ async def stack_preview(stack_id: str, payload: dict[str, Any] = Body(...)) -> d
             "file": stack["override"]}
 
 
-@app.post("/api/stacks/{stack_id}/apply")
-async def stack_apply(stack_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+@app.put("/api/stacks/{stack_id}/config")
+async def stack_save_config(stack_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Save a stack's building blocks without restarting it."""
+    stack = _stack_call(stacks.save_config, stack_id, payload.get("selection") or {})
+    return {"stack": stack, "summary": stacks.summary(stack["selection"])}
+
+
+def _after_start(job: Any, stack: dict[str, Any]) -> Any:
+    return robot_api.sync_robot(job, stack, settings, stacks)
+
+
+def _robot_stack_or_400(stack_id: str) -> dict[str, Any]:
     stack = _stack_call(stacks.get, stack_id)
-    selection = payload.get("selection") or {}
-    _stack_call(stacks.validate, selection)
-    return _start_job("stack-apply", f"Apply building blocks to {stack['name']}",
-                      lambda job: stacks.apply_job(job, stack_id, selection), exclusive="stack")
+    if stack["kind"] != "robot":
+        raise HTTPException(400, "the default configuration does not run; open a robot to start its stack")
+    return stack
+
+
+@app.post("/api/stacks/{stack_id}/start")
+async def stack_start(stack_id: str) -> dict[str, Any]:
+    stack = _robot_stack_or_400(stack_id)
+    return _start_job("stack-start", f"Start the voice stack of {stack['name']}",
+                      lambda job: stacks.start_job(job, stack_id, after_start=_after_start), exclusive="stack")
+
+
+@app.post("/api/stacks/{stack_id}/restart")
+async def stack_restart(stack_id: str) -> dict[str, Any]:
+    stack = _robot_stack_or_400(stack_id)
+    return _start_job("stack-restart", f"Restart the voice stack of {stack['name']}",
+                      lambda job: stacks.start_job(job, stack_id, restart=True, after_start=_after_start), exclusive="stack")
+
+
+@app.post("/api/stacks/{stack_id}/stop")
+async def stack_stop(stack_id: str) -> dict[str, Any]:
+    stack = _robot_stack_or_400(stack_id)
+    return _start_job("stack-stop", f"Stop the voice stack of {stack['name']}",
+                      lambda job: stacks.stop_job(job, stack_id), exclusive="stack")
 
 
 @app.post("/api/stacks/{stack_id}/test")
@@ -243,24 +276,13 @@ async def stack_test(stack_id: str, payload: dict[str, Any] = Body(default={})) 
     return _start_job("stack-test", title, lambda job: stacks.smoke_job(job, stack_id, offline), exclusive="stack")
 
 
-@app.post("/api/stacks/{stack_id}/start")
-async def stack_start(stack_id: str) -> dict[str, Any]:
-    stack = _stack_call(stacks.get, stack_id)
-    return _start_job("stack-start", f"Start {stack['name']}", lambda job: stacks.start_job(job, stack_id), exclusive="stack")
-
-
-@app.post("/api/stacks/{stack_id}/stop")
-async def stack_stop(stack_id: str) -> dict[str, Any]:
-    stack = _stack_call(stacks.get, stack_id)
-    return _start_job("stack-stop", f"Stop {stack['name']}", lambda job: stacks.stop_job(job, stack_id), exclusive="stack")
-
-
 @app.delete("/api/stacks/{stack_id}")
 async def stack_delete(stack_id: str) -> dict[str, Any]:
     stack = _stack_call(stacks.get, stack_id)
-    if stack["kind"] == SHARED:
-        raise HTTPException(400, "the shared stack cannot be deleted; stop it instead")
-    return _start_job("stack-delete", f"Delete {stack['name']}", lambda job: stacks.delete_job(job, stack_id), exclusive="stack")
+    if stack["kind"] != "robot":
+        raise HTTPException(400, "the default configuration cannot be removed")
+    return _start_job("stack-delete", f"Remove the voice stack of {stack['name']}",
+                      lambda job: stacks.delete_job(job, stack_id), exclusive="stack")
 
 
 @app.get("/api/memory")

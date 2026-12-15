@@ -85,11 +85,15 @@ function renderStackLine() {
   const st = robot.stack;
   const names = st.summary.names || {};
   const blocks = [names.llm, names.stt, names.tts].filter(Boolean).join(" · ");
+  const stateChip = !st.exists ? chip("not created yet")
+    : st.running ? chip("running", "ok", true) : st.state === "starting" ? chip("starting", "info", true) : chip("stopped", "", true);
   fill($("#stack-line"),
-    st.exists
-      ? [el("strong", {}, "Voice stack: "), `${st.name} (port ${st.port}) — ${blocks} `,
-         el("a", { href: `stack.html?stack=${encodeURIComponent(st.id)}` }, "change building blocks →")]
-      : [el("strong", {}, "Voice stack: "), `gets its own stack on the first Start conversation, with the shared stack's blocks (${blocks}).`]);
+    el("strong", {}, "Voice stack: "), stateChip, " ",
+    st.exists ? `port ${st.port} · ${blocks} ` : `created from the default configuration (${blocks}) `,
+    st.exists ? el("a", { href: `stack.html?stack=${encodeURIComponent(st.id)}` }, "edit building blocks →") : null,
+    st.pending_changes ? el("div", {}, chip("configuration changed", "warn"), " restart the stack to apply it: ",
+      el("a", { href: `stack.html?stack=${encodeURIComponent(st.id)}` }, "Voice stacks page")) : null);
+  $("#stop-stack").style.display = st.exists && st.state !== "stopped" ? "" : "none";
 }
 
 function fillSparkHosts() {
@@ -105,7 +109,7 @@ function renderBackendLine() {
   const line = $("#backend-line");
   if (!rpc.isOpen) {
     fill(line, chip("App not running", "warn"), " ",
-      rpc.lastError ? "The conversation app does not answer on port 7860. " : "", "Press “Start conversation” to start it on the robot and connect it to this Spark.");
+      rpc.lastError ? "The conversation app does not answer on port 7860. " : "", "Press “Start conversation” to start it and connect it to this robot's voice stack.");
     $("#connect").textContent = "▶ Start conversation";
     return;
   }
@@ -115,6 +119,12 @@ function renderBackendLine() {
   const toThisSpark = status.hf_connection_mode === "local" && sparkAddresses().has(status.hf_direct_host)
     && (ownPort === null || Number(status.hf_direct_port) === ownPort);
   const parts = [];
+  if (robot?.stack?.exists && !robot.stack.running) {
+    fill(line, chip(robot.stack.state === "starting" ? "Voice stack starting" : "Voice stack stopped", "warn", true),
+      " Press “Start conversation” to start it and reconnect the robot.");
+    $("#connect").textContent = "▶ Start conversation";
+    return;
+  }
   if (status.backend_connected && toThisSpark) parts.push(chip("Talking to its own stack on this Spark", "ok", true), " ", el("code", {}, target));
   else if (status.hf_connection_mode !== "local") parts.push(chip("Uses Hugging Face cloud", "warn"), " Press the button to switch it to this Spark.");
   else if (!toThisSpark) parts.push(chip("Points at another server", "warn"), " ", el("code", {}, target));
@@ -124,7 +134,10 @@ function renderBackendLine() {
   $("#connect").textContent = status.backend_connected && toThisSpark ? "↻ Reconnect" : "▶ Start conversation";
 }
 
-$("#connect").addEventListener("click", async () => {
+let connecting = false;
+async function startConversation() {
+  if (connecting) return;
+  connecting = true;
   const button = $("#connect");
   try {
     button.disabled = true;
@@ -140,7 +153,18 @@ $("#connect").addEventListener("click", async () => {
     toast(err.message, "error");
   } finally {
     button.disabled = false;
+    connecting = false;
   }
+}
+$("#connect").addEventListener("click", startConversation);
+
+$("#stop-stack").addEventListener("click", async () => {
+  if (!(await confirmDialog("Stop this robot's voice stack? The robot cannot talk until it is started again (open this page or press Start conversation)."))) return;
+  try {
+    const job = await api(`/api/stacks/${encodeURIComponent(robot.stack.id)}/stop`, { method: "POST" });
+    await followJob($("#connect-job"), job);
+    await loadRobot();
+  } catch (err) { toast(err.message, "error"); }
 });
 
 rpc.stateHandlers.add((open) => {
@@ -611,6 +635,11 @@ async function onAppConnected() {
     renderConvStatus();
     const hash = location.hash.slice(1);
     if (hash && document.getElementById(`tab-${hash}`)) showTab(hash);
+    // Opening an online robot starts its conversation stack (and connects the app) if it is not running.
+    if (robot.online && !robot.stack.running) {
+      toast(robot.stack.exists ? "Starting this robot's voice stack…" : "Creating and starting this robot's voice stack…");
+      startConversation();
+    }
   } catch (err) {
     toast(err.message, "error");
   } finally {

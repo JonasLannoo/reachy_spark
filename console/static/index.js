@@ -72,21 +72,26 @@ $("#add-form").addEventListener("submit", async (event) => {
 
 async function loadInfo() {
   const info = await api("/api/info");
-  const urls = info.spark_addresses.map((a) => el("div", {}, el("code", {}, `ws://${a.address}:${info.voice_port}/v1/realtime`), el("span.muted", {}, `  ${a.interface}`)));
-  $("#endpoint").textContent = info.spark_addresses[0] ? `voice endpoint ${info.spark_addresses[0].address}:${info.voice_port}` : "";
+  $("#endpoint").textContent = info.spark_addresses.map((a) => a.address).join(" · ");
   const { stacks, memory } = await api("/api/stacks");
+  const def = stacks.find((s) => s.kind === "default");
+  const robots = stacks.filter((s) => s.kind === "robot");
+  const n = def.summary.names;
   fill($("#spark-info"),
-    el("div", {}, el("strong", {}, "Shared voice endpoint (manual setups)"), ...urls),
+    el("p.small", { style: "margin-top:0" }, "Opening a robot starts its own voice stack, with the blocks of the default configuration."),
+    el("dl.kv", {},
+      el("dt", {}, "Default configuration"), el("dd", {}, [n.llm, n.stt, n.tts].join(" · "))),
     el("hr"),
-    el("strong", {}, "Voice stacks"),
-    el("p.muted.small", { style: "margin:4px 0 8px" }, "Every robot gets its own stack on its first Start conversation."),
-    el("dl.kv", {}, stacks.flatMap((st) => [
-      el("dt", {}, `${st.name} · :${st.port}`),
-      el("dd", {}, st.status.running ? chip("running", "ok", true) : chip("stopped", "", true), " ",
-        [st.summary.names.llm, st.summary.names.tts].join(" · ")),
-    ])),
+    el("strong", {}, "Robot stacks"),
+    robots.length
+      ? el("dl.kv", { style: "margin-top:8px" }, robots.flatMap((st) => [
+          el("dt", {}, `${st.name} · :${st.port}`),
+          el("dd", {}, st.status.state === "running" ? chip("running", "ok", true) : chip(st.status.state, "", true), " ",
+            [st.summary.names.llm, st.summary.names.tts].join(" · ")),
+        ]))
+      : el("p.muted.small", {}, "None yet."),
     el("p.small.muted", {}, `Memory: ${memory.available_gb} GB free of ${memory.total_gb} GB`),
-    el("p", {}, el("a", { href: "stack.html" }, "Manage stacks and building blocks →")),
+    el("p", {}, el("a", { href: "stack.html" }, "Manage voice stacks →")),
   );
 }
 

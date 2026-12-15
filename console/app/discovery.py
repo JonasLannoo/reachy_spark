@@ -86,7 +86,10 @@ class Discovery:
             return
         props = _decode(info.properties or {})
         addresses = info.parsed_addresses(IPVersion.V4Only)
-        host = props.get("address") if props.get("address") in addresses else (addresses[0] if addresses else None)
+        if props.get("address") in addresses:  # the robot's own idea of its LAN address first
+            addresses.remove(props["address"])
+            addresses.insert(0, props["address"])
+        host = addresses[0] if addresses else None
         if not host:
             return
         robot_id = props.get("unit_id") or name
@@ -116,6 +119,19 @@ class Discovery:
 
     # ------------------------------------------------------------------ probing
     async def probe(self, robot: dict[str, Any]) -> dict[str, Any]:
+        await self._probe_host(robot)
+        if not robot.get("online"):
+            # A robot announced on several interfaces (e.g. a simulator on a host with Docker
+            # bridges) may have been resolved to an address that does not answer: try the others.
+            for address in [a for a in robot.get("addresses", []) if a != robot["host"]]:
+                candidate = {**robot, "host": address}
+                await self._probe_host(candidate)
+                if candidate.get("online"):
+                    robot.update(candidate)
+                    break
+        return robot
+
+    async def _probe_host(self, robot: dict[str, Any]) -> dict[str, Any]:
         base = f"http://{robot['host']}:{robot['port']}/api"
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:

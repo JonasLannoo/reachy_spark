@@ -13,7 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-OFFLINE=0 KEEP=0 BLOCKS=compose.blocks.yaml
+OFFLINE=0 KEEP=0 BLOCKS=state/stacks/default/compose.blocks.yaml
 while [ $# -gt 0 ]; do
   case "$1" in
     --offline) OFFLINE=1 ;;
@@ -29,7 +29,7 @@ FILES=(-f compose.yaml)
 [ -f "$BLOCKS" ] && FILES+=(-f "$BLOCKS")
 FILES+=(-f compose.test.yaml)
 [ "$OFFLINE" = 1 ] && FILES+=(-f compose.offline.yaml)
-DC=(docker compose -p reachy-voice-test "${FILES[@]}")
+DC=(docker compose -p reachy-voice-test --profile stack "${FILES[@]}")
 OUT="tests/output/$([ "$OFFLINE" = 1 ] && echo offline || echo online)"
 
 cleanup() { [ "$KEEP" = 1 ] || "${DC[@]}" down --remove-orphans >/dev/null 2>&1 || true; }

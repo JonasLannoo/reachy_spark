@@ -20,7 +20,7 @@
     <div class="row spread">
       <div class="grow">
         <h1>Voice stacks</h1>
-        <p class="lead">Every robot has its own voice stack (its own llama + pipeline containers, port and building blocks), created on its first “Start conversation”. The shared stack on the main port serves robots you configure by hand.</p>
+        <p class="lead">The <strong>default configuration</strong> decides which building blocks a robot's stack starts with; it does not run. Opening a robot starts <strong>its own stack</strong> (llama + pipeline on its own port). Running stacks appear here and can be stopped, restarted and reconfigured.</p>
       </div>
       <button class="ghost" id="reload">↻ Refresh</button>
     </div>
@@ -36,19 +36,20 @@
           <p class="muted small" id="editor-sub" style="margin:0"></p>
         </div>
         <div class="row">
-          <button id="test-online">▶ Voice test</button>
-          <button id="test-offline">▶ Voice test without internet</button>
+          <button id="test-online" title="Runs the recorded-voice test with these blocks in a separate test stack">▶ Voice test</button>
+          <button id="test-offline" title="Same test with internet blocked">▶ Voice test without internet</button>
         </div>
       </div>
+      <div id="pending"></div>
       <div id="slots"></div>
     </div>
 
     <div class="applybar" id="applybar">
       <div class="changes" id="changes">No changes.</div>
       <button id="preview">Preview config</button>
-      <button id="revert" title="Go back to the previous applied selection">↶ Previous</button>
-      <button id="reset">Reset</button>
-      <button class="primary" id="apply" disabled>Apply &amp; restart stack</button>
+      <button id="reset">Undo changes</button>
+      <button id="save">Save</button>
+      <button class="primary" id="save-restart">Save &amp; restart</button>
     </div>
   </main>
 

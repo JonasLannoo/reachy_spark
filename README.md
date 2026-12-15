@@ -58,18 +58,18 @@ calls. Everything on the Spark runs on the GB10 GPU from pinned local model file
 
 | Service | What it runs | Exposure |
 |---|---|---|
-| `pipeline` | Hugging Face [`speech-to-speech`](https://github.com/huggingface/speech-to-speech) `serve`: Realtime WebSocket, Silero VAD v6.2.1, Smart Turn v3.2, Parakeet TDT 0.6B v3 (STT), Qwen3-TTS 12Hz 1.7B CustomVoice (GGML, BF16) | **port 8765 only**, on every host interface (wired and Wi-Fi) |
+| `pipeline` | Hugging Face [`speech-to-speech`](https://github.com/huggingface/speech-to-speech) `serve`: Realtime WebSocket, Silero VAD v6.2.1, Smart Turn v3.2, Parakeet TDT 0.6B v3 (STT), Qwen3-TTS 12Hz 1.7B CustomVoice (GGML, BF16) | **its Realtime port only** (8765 and up, one per robot), on every host interface (wired and Wi-Fi) |
 | `llama` | llama.cpp `server-cuda13` with Gemma 4 E4B Instruct Q4_0 GGUF (2 slots × 32k context, reasoning off) | internal Compose network only: no published port, no egress |
 | `console` | Web console (FastAPI + plain HTML/JS): robot discovery and control, per-robot voice stacks, building-block switching | port 8090 (host network, for mDNS) |
 
-These services form the shared stack. Each robot also gets its own `llama` and
-`pipeline` pair, on its own port
-([one voice stack per robot](#one-voice-stack-per-robot)). The models above are
-the default [building blocks](#building-blocks); the console can replace them per
-stack.
+`llama` + `pipeline` form one **voice stack**. They never run on their own: the
+console starts one stack per robot, on its own port, when you open that robot
+(see [one voice stack per robot](#one-voice-stack-per-robot)). `docker compose up -d`
+starts only the console. The models above are the default
+[building blocks](#building-blocks); each robot's stack can use others.
 
-Both services run on the GB10 GPU (about 14 GB in total). They load pinned
-assets from `./cache` with `HF_HUB_OFFLINE=1`.
+A stack runs on the GB10 GPU (about 14 GB of GPU memory with the default blocks)
+and loads pinned assets from `./cache` with `HF_HUB_OFFLINE=1`.
 
 ## Requirements
 
@@ -83,8 +83,8 @@ assets from `./cache` with `HF_HUB_OFFLINE=1`.
 - **Internet access during setup only:** GitHub, Hugging Face, ghcr.io, Docker Hub
   and PyPI.
 - **A Reachy Mini Wireless** with the Conversation App, on a network that can reach
-  the Spark on TCP 8765. The Spark must be able to reach the robot on TCP 8000
-  (daemon) and 7860 (app control).
+  the Spark on TCP 8765–8799 (one port per robot stack). The Spark must be able
+  to reach the robot on TCP 8000 (daemon) and 7860 (app control).
 - **A browser** on the same network for the console (TCP 8090).
 
 ## Quick start
@@ -99,7 +99,7 @@ scripts/setup.sh
 
 `setup.sh` runs these steps, and each can also be run by hand:
 
-1. Preflight checks: arch, Docker, disk, port 8765.
+1. Preflight checks: arch, Docker, disk, console port.
 2. `cp .env.example .env`, if no `.env` exists yet.
 3. `scripts/build.sh`:
    - clones `huggingface/speech-to-speech` at the pinned commit into `upstream/`;
@@ -111,14 +111,14 @@ scripts/setup.sh
 5. `docker compose --profile provision run --rm provision` downloads the pinned
    models into `./cache`.
 6. `scripts/smoke-test.sh`: the end-to-end voice test, in an isolated project.
-7. `docker compose up -d`, then prints the console and endpoint URLs.
+7. `docker compose up -d` starts the console and prints its URLs.
 
 The first run takes roughly 30–60 minutes, mostly for the build and the download.
-After that, the stack starts in about a minute and works without internet.
+After that, everything works without internet.
 
-Then open the console at `http://<spark-ip>:8090`, pick your robot and press
-**Start conversation**. You can also configure the robot by hand (see
-[Robot-side setup](#robot-side-setup)).
+Then open the console at `http://<spark-ip>:8090` and pick your robot. Opening
+the robot starts its own voice stack (about 30 s) and connects it. You can also
+configure the robot by hand (see [Robot-side setup](#robot-side-setup)).
 
 ## Web console
 
@@ -129,33 +129,41 @@ cloud service.
 | Page | What you can do |
 |---|---|
 | **Robots** | See the robots that announce themselves with mDNS (`_reachy-mini._tcp`), with status, software version and running app. **↻ Refresh** sends a new query. Robots on networks that block mDNS can be added by IP address. |
-| **Robot** | **Start conversation**: starts the daemon if needed, starts the robot's own voice stack (created on first use), starts the Conversation App (`POST /api/apps/start-app/…`), points it at that stack with the app's JSON-RPC `backend.config` (local mode, `ws://<spark-ip>:<stack port>/v1/realtime`) and waits until it is connected. Then tabs for: **Conversation** (live transcript, mute, interrupt, make Reachy say something), **Personality & voice** (choose, create and edit personalities; voice; language), **Behaviour** (gestures, on-robot speech detection and barge-in, camera, memory), **Memory** (facts), **Robot controls** (the daemon's REST API: wake up/sleep, motors, head/body/antenna moves with live position, volume, sounds, recorded emotions, apps and startup app, name) and **Advanced** (raw JSON-RPC and REST calls, live event log). |
-| **Voice stacks** | All stacks (shared + one per robot) with state, port and memory; start, stop and delete them. For the selected stack: choose one block per stage, preview the generated Compose override, apply (downloads, restarts only that stack, rolls back on failure), go back to the previous selection, and run the voice test or offline voice test with its blocks. |
+| **Robot** | Opening the page (or **Start conversation**) starts the daemon if needed, starts the robot's own voice stack (created from the default configuration on first use), starts the Conversation App (`POST /api/apps/start-app/…`), points it at that stack with the app's JSON-RPC `backend.config` (local mode, `ws://<spark-ip>:<stack port>/v1/realtime`) and waits until it is connected. If the stack's text-to-speech cannot do the robot's current voice or language, those are switched to ones it can. **Stop voice stack** frees its memory. Then tabs for: **Conversation** (live transcript, mute, interrupt, make Reachy say something), **Personality & voice** (choose, create and edit personalities; voice; language), **Behaviour** (gestures, on-robot speech detection and barge-in, camera, memory), **Memory** (facts), **Robot controls** (the daemon's REST API: wake up/sleep, motors, head/body/antenna moves with live position, volume, sounds, recorded emotions, apps and startup app, name) and **Advanced** (raw JSON-RPC and REST calls, live event log). |
+| **Voice stacks** | The **default configuration** (a template that never runs) and every robot's stack with state, port and memory. Robot stacks have **Start**, **Stop** and **Restart** buttons; **Restart to apply** is highlighted when the saved blocks differ from the running ones. For the selected stack or the default configuration: choose one block per stage, preview the generated Compose override, **Save** (or **Save & restart**), and run the voice test or offline voice test with its saved blocks in a separate test stack. |
 
 ### One voice stack per robot
 
-Every robot gets its own stack:
-- its own `llama` and `pipeline` containers and Compose project (`reachy-voice-<robot>`);
-- its own port, 8766 and up;
-- its own building blocks.
+Nothing runs until a robot needs it. The **default configuration** on the Voice
+stacks page is only a template: it decides which building blocks a new robot
+stack starts with.
 
-Two robots can therefore talk at the same time, each with a different LLM or
-voice, without sharing the pipeline's single session slot.
+When you open an online robot in the console:
+- **First time:** its stack is created from the default configuration. It has
+  its own `llama` and `pipeline` containers, its own Compose project
+  (`reachy-voice-<robot>`), its own port (8765 and up) and its own building blocks.
+- **Every time:** if the stack is not running, it starts, and the robot's
+  Conversation App is pointed at it.
+- **Several robots:** each talks to its own stack, so they can talk at the same
+  time with different LLMs or voices.
 
-How it works:
-- **Creation:** a robot's stack is created on its first **Start conversation**,
-  with the shared stack's blocks. You can change them afterwards on the Voice
-  stacks page.
-- **Robot pages:** they offer the voices and languages of that robot's own
-  text-to-speech and speech-to-text blocks.
-- **The shared stack** (project `reachy-voice`, port 8765, started by `setup.sh`)
-  serves robots you configure by hand. Stop it on the Voice stacks page when no
-  such robot needs it.
+Editing a robot's stack:
+- **Save** stores its new blocks.
+- **Restart** (highlighted as **Restart to apply**) recreates only that stack
+  with them. If they do not start, the blocks that ran before are restored.
+- **After every start or restart**, the console reconnects the robot's app to
+  its stack. If the new text-to-speech cannot do the robot's voice, the voice is
+  switched to the new block's default. If the new blocks cannot do its language,
+  the language goes back to automatic.
+
+Other behaviour:
+- **Robot pages** offer the voices and languages of the robot's own stack.
 - **Memory, measured with the default blocks:** about 22 GB per stack (13.6 GB of
   GPU memory plus about 8.6 GB of process memory). A 121 GB Spark runs about four
-  default stacks, or fewer with larger LLMs.
-- **Memory check:** before starting a stack, the console checks free memory and
-  refuses if it would not fit.
+  default stacks, or fewer with larger LLMs. The console checks free memory before
+  starting a stack, and **Stop** frees it.
+- **Restart policy:** stacks use `restart: unless-stopped`. Running stacks come
+  back after a reboot; stopped ones stay stopped.
 
 How the console reaches the robot:
 - **Robot daemon REST API:** `http://<robot>:8000/api/...`, proxied by the
@@ -163,7 +171,7 @@ How the console reaches the robot:
 - **Conversation App's JSON-RPC:** the WebSocket `ws://<robot>:7860/rpc`, bridged
   page ↔ console ↔ robot. It is the same protocol the app's own settings page uses.
 
-**Security.** The console can restart the stack: it mounts the Docker socket and
+**Security.** The console can start and stop stacks: it mounts the Docker socket and
 only runs the fixed actions above. The robot's own API has no login. On a shared
 network, set `CONSOLE_PASSWORD` in `.env` and restart with
 `docker compose up -d console`; the browser then asks for it (any user name).
@@ -182,28 +190,23 @@ revisions, with:
 | Text-to-speech | Qwen3-TTS 1.7B CustomVoice GGML (default), Facebook MMS-TTS (en, nl, fr, de); OmniVoice, Supertonic and Kokoro are listed but need a pipeline image with their speech-to-speech extra |
 | Turn-taking | Silero VAD + Smart Turn v3.2 (default), Silero VAD only |
 
-Applying a selection to a stack (console, or the same steps by hand):
+What the console does when it (re)starts a robot stack (the same steps by hand):
 1. **Download** the missing pinned assets:
    `docker compose --profile provision run --rm provision --blocks <ids>`.
-2. **Write the stack's override file.** It replaces the `llama` and `pipeline`
-   commands:
-   - the shared stack uses `compose.blocks.yaml`. The console also sets
-     `COMPOSE_FILE=compose.yaml:compose.blocks.yaml` in `.env`, so plain
-     `docker compose` commands use it;
-   - a robot stack uses `state/stacks/<robot>/compose.blocks.yaml`.
-3. **Restart only that stack.** The shared stack:
-   `docker compose up -d --wait llama pipeline`. A robot stack:
+2. **Write the stack's override file**, `state/stacks/<robot>/compose.blocks.yaml`.
+   It replaces the `llama` and `pipeline` commands.
+3. **Start or recreate only that stack:**
    ```bash
-   VOICE_PORT=<port> docker compose -p reachy-voice-<robot> -f compose.yaml \
+   VOICE_PORT=<port> docker compose -p reachy-voice-<robot> --profile stack -f compose.yaml \
        -f state/stacks/<robot>/compose.blocks.yaml up -d --wait llama pipeline
    ```
-   If the endpoint does not come back, the previous override is restored and the
-   stack restarted.
-4. **Record it** in `state/stacks.json`, the registry of stacks, ports, selections
-   and robot assignments.
+4. **Record it** in `state/stacks.json`, the registry of the default
+   configuration, robot stacks, ports, saved and running selections, and robot
+   assignments.
 
-Voice-test a robot stack's blocks with
-`scripts/smoke-test.sh --blocks state/stacks/<robot>/compose.blocks.yaml`.
+Voice-test a configuration with
+`scripts/smoke-test.sh --blocks state/stacks/<robot or default>/compose.blocks.yaml`.
+Without `--blocks`, it uses the default configuration.
 
 To add a block, copy an entry in `stack/catalog.yaml`:
 - pin the Hugging Face revision;
@@ -215,21 +218,26 @@ The console shows the new block when you reload the page.
 
 ## Day-to-day commands
 
+Day to day you use the console; robot stacks are started and stopped there.
+On the command line:
+
 ```bash
-docker compose ps                      # status
-docker compose logs -f pipeline        # logs (or: llama, console)
-docker compose restart pipeline        # e.g. to free the session slot
-docker compose down                    # stop
-docker compose up -d                   # start (waits for llama to be healthy first)
+docker compose ps                                  # the console
+docker compose logs -f console                     # console log
+docker ps --filter name=reachy-voice-              # every robot stack's containers
+docker compose -p reachy-voice-<robot> --profile stack logs -f pipeline   # one robot's stack (or: llama)
+docker compose down                                # stop the console
+docker compose up -d                               # start the console
 ```
 
-Both services use `restart: unless-stopped`, so they come back after a reboot
-unless you stopped them.
+The console and running robot stacks use `restart: unless-stopped`, so they come
+back after a reboot unless you stopped them.
 
 ## Robot-side setup
 
-The console's **Start conversation** button does all of this for you. To do it
-by hand:
+The console does all of this for you when you open the robot. To do it by hand
+instead, start one stack on `VOICE_PORT` (8765) without the console:
+`docker compose --profile stack up -d`. Then:
 
 1. **Find the Spark's address** on the network the robot uses: `setup.sh` prints
    them, or run `ip -4 addr`. For a Wi-Fi-only setup, use the Spark's Wi-Fi
@@ -280,7 +288,7 @@ connected, other clients get `session_limit_reached`.
 ```bash
 scripts/smoke-test.sh            # isolated project, containers recreated, normal networking
 scripts/smoke-test.sh --offline  # same, every container on an internal-only network (no egress)
-python3 scripts/realtime_smoke.py --url ws://<spark-ip>:8765/v1/realtime   # from another host (pip install websockets)
+python3 scripts/realtime_smoke.py --url ws://<spark-ip>:<stack-port>/v1/realtime   # from another host (pip install websockets)
 ```
 
 - **Isolated project:** `smoke-test.sh` starts its own Compose project
@@ -398,7 +406,7 @@ These are created locally and git-ignored:
 - `cache/` (models);
 - `upstream/` (cloned source);
 - `.env`;
-- `compose.blocks.yaml` and `state/` (stack registry, per-robot overrides, added robots);
+- `state/` (stack registry, default configuration, per-robot overrides, added robots);
 - `tests/output/`.
 
 ## Optional Reachy features that still need internet
@@ -445,7 +453,8 @@ The voice pipeline is local, but these Conversation App features are not:
 | Console: discovery via mDNS, connect flow (start app → `backend.config` → connected), daemon REST calls incl. moves, JSON-RPC methods through the WebSocket bridge, notification relay, from another host (`tests/console_check.py` against `tests/robot-sim`, 2026-12-15) | ✅ 35/35 |
 | Console pages render in Chromium (robots, robot tabs, voice stack) against the simulator | ✅ |
 | Block switching through the console, each followed by the voice test: Smart Turn off; Whisper large-v3-turbo + MMS-TTS; Gemma 4 26B-A4B; Gemma 4 12B; Gemma 4 E4B Q8_0; back to defaults (offline test) | ✅ all passed. Whisper + MMS: 6.6 s to first audio (others 0.2 s) |
-| Per-robot stacks: two robots (simulators) each got their own stack (ports 8766/8767) next to the shared one; one switched to Gemma 4 12B and passed the voice test (1.0 s to first audio) while the other stack kept running; stop/start/delete; shared stack refuses delete | ✅ |
+| Per-robot stacks: two robots (simulators) each got their own stack; one switched to Gemma 4 12B and passed the voice test (1.0 s to first audio) while the other stack kept running | ✅ |
+| Default configuration + stack lifecycle: opening a robot page started its stopped stack; first open creates a stack from the default configuration; Save marks "restart to apply"; Restart applied MMS and switched the robot's unsupported language to automatic, and back to Qwen fixed an unsupported voice to Aiden; Stop freed the memory; saving the default configuration starts nothing; voice test of the default configuration passed | ✅ |
 | Console against a physical robot running the real Conversation App | ⏸ not yet verified |
 | Physical robot end to end: microphone, speaker, movement, barge-in on the robot | ⏸ not yet verified; fixture tests do not cover it |
 
