@@ -8,6 +8,14 @@ in **Local** connection mode and keeps its own microphone, speaker and movement.
 The Spark runs all speech and language inference in Docker Compose, with no cloud,
 no API keys and no internet once it is set up.
 
+A web console on the Spark (`http://<spark-ip>:8090`) does three things:
+- finds the robots on the network;
+- starts their conversation app and connects it to the Spark;
+- gives you every app setting and the robot's own controls.
+
+It also lets you swap the stack's building blocks (LLM, speech-to-text,
+text-to-speech, turn-taking) from a page.
+
 ## Architecture
 
 ![Reachy Mini to DGX Spark speech-to-speech architecture](docs/architecture.svg)
@@ -43,7 +51,7 @@ calls. Everything on the Spark runs on the GB10 GPU from pinned local model file
 | Text-to-speech | Qwen3-TTS 12 Hz 1.7B CustomVoice, GGML (qwentts-cpp-python, CUDA 13) | Streaming speech synthesis |
 | Runtime | Docker Compose, NVIDIA Container Toolkit, CUDA 13, PyTorch 2.11 cu130 | Containers on the GB10 GPU. Internal LLM network, one published port |
 | Hardware | NVIDIA DGX Spark (GB10, aarch64, 128 GB unified memory) | Runs everything locally |
-| Reproducibility | Git commit pins, image digests, `models.lock.json`, SHA-256 wheel check, `HF_HUB_OFFLINE` | Same inputs on every install, no internet at runtime |
+| Reproducibility | Git commit pins, image digests, `stack/catalog.yaml`, SHA-256 wheel check, `HF_HUB_OFFLINE` | Same inputs on every install, no internet at runtime |
 | Testing | Bash + Python `websockets`, WAV fixtures, Compose test and offline overlays | End-to-end voice tests without the robot |
 
 ### Services
@@ -52,6 +60,10 @@ calls. Everything on the Spark runs on the GB10 GPU from pinned local model file
 |---|---|---|
 | `pipeline` | Hugging Face [`speech-to-speech`](https://github.com/huggingface/speech-to-speech) `serve`: Realtime WebSocket, Silero VAD v6.2.1, Smart Turn v3.2, Parakeet TDT 0.6B v3 (STT), Qwen3-TTS 12Hz 1.7B CustomVoice (GGML, BF16) | **port 8765 only**, on every host interface (wired and Wi-Fi) |
 | `llama` | llama.cpp `server-cuda13` with Gemma 4 E4B Instruct Q4_0 GGUF (2 slots × 32k context, reasoning off) | internal Compose network only: no published port, no egress |
+| `console` | Web console (FastAPI + plain HTML/JS): robot discovery and control, building-block switching | port 8090 (host network, for mDNS) |
+
+The models above are the default [building blocks](#building-blocks); the console
+can replace them.
 
 Both services run on the GB10 GPU (about 14 GB in total). They load pinned
 assets from `./cache` with `HF_HUB_OFFLINE=1`.
@@ -68,7 +80,9 @@ assets from `./cache` with `HF_HUB_OFFLINE=1`.
 - **Internet access during setup only:** GitHub, Hugging Face, ghcr.io, Docker Hub
   and PyPI.
 - **A Reachy Mini Wireless** with the Conversation App, on a network that can reach
-  the Spark on TCP 8765.
+  the Spark on TCP 8765. The Spark must be able to reach the robot on TCP 8000
+  (daemon) and 7860 (app control).
+- **A browser** on the same network for the console (TCP 8090).
 
 ## Quick start
 
@@ -88,23 +102,87 @@ scripts/setup.sh
    - clones `huggingface/speech-to-speech` at the pinned commit into `upstream/`;
    - applies `patches/`;
    - builds the upstream `Dockerfile.arm64` image, then the Spark overlay
-     `docker/Dockerfile.spark`.
+     `docker/Dockerfile.spark`;
+   - builds the console image (`console/`).
 4. `docker compose pull llama`, then `nvidia-smi -L` inside a container to check GPU access.
 5. `docker compose --profile provision run --rm provision` downloads the pinned
    models into `./cache`.
 6. `scripts/smoke-test.sh`: the end-to-end voice test, in an isolated project.
-7. `docker compose up -d`, then prints the endpoint URLs.
+7. `docker compose up -d`, then prints the console and endpoint URLs.
 
 The first run takes roughly 30–60 minutes, mostly for the build and the download.
 After that, the stack starts in about a minute and works without internet.
 
-Then point the robot at the Spark (see [Robot-side setup](#robot-side-setup)).
+Then open the console at `http://<spark-ip>:8090`, pick your robot and press
+**Start conversation**. You can also configure the robot by hand (see
+[Robot-side setup](#robot-side-setup)).
+
+## Web console
+
+`http://<spark-ip>:8090`. Everything goes directly over the local network from
+the Spark to the robot. It uses no Pollen signalling server, no WebRTC and no
+cloud service.
+
+| Page | What you can do |
+|---|---|
+| **Robots** | See the robots that announce themselves with mDNS (`_reachy-mini._tcp`), with status, software version and running app. **↻ Refresh** sends a new query. Robots on networks that block mDNS can be added by IP address. |
+| **Robot** | **Start conversation**: starts the daemon if needed, starts the Conversation App (`POST /api/apps/start-app/…`), points it at this Spark with the app's JSON-RPC `backend.config` (local mode, `ws://<spark-ip>:8765/v1/realtime`) and waits until it is connected. Then tabs for: **Conversation** (live transcript, mute, interrupt, make Reachy say something), **Personality & voice** (choose, create and edit personalities; voice; language), **Behaviour** (gestures, on-robot speech detection and barge-in, camera, memory), **Memory** (facts), **Robot controls** (the daemon's REST API: wake up/sleep, motors, head/body/antenna moves with live position, volume, sounds, recorded emotions, apps and startup app, name) and **Advanced** (raw JSON-RPC and REST calls, live event log). |
+| **Voice stack** | Choose one block per stage, preview the generated Compose override, apply (downloads, restarts, rolls back on failure), go back to the previous selection, and run the voice test or offline voice test. |
+
+The robot pages follow the running stack: the voice list and the language
+list come from the active text-to-speech and speech-to-text blocks.
+
+How the console reaches the robot:
+- **Robot daemon REST API:** `http://<robot>:8000/api/...`, proxied by the
+  console's backend.
+- **Conversation App's JSON-RPC:** the WebSocket `ws://<robot>:7860/rpc`, bridged
+  page ↔ console ↔ robot. It is the same protocol the app's own settings page uses.
+
+**Security.** The console can restart the stack: it mounts the Docker socket and
+only runs the fixed actions above. The robot's own API has no login. On a shared
+network, set `CONSOLE_PASSWORD` in `.env` and restart with
+`docker compose up -d console`; the browser then asks for it (any user name).
+
+## Building blocks
+
+`stack/catalog.yaml` lists the blocks per stage, each pinned to exact model
+revisions, with:
+- the llama.cpp flags or `speech-to-speech serve` flags it needs;
+- the languages and voices it offers.
+
+| Stage | Blocks in the catalog |
+|---|---|
+| Language model | Gemma 4 E4B Q4_0 (default), Gemma 4 E4B Q8_0, Gemma 4 12B Q4_0, Gemma 4 26B-A4B Q4_0 |
+| Speech-to-text | Parakeet TDT 0.6B v3 (default), Whisper large-v3-turbo |
+| Text-to-speech | Qwen3-TTS 1.7B CustomVoice GGML (default), Facebook MMS-TTS (en, nl, fr, de); OmniVoice, Supertonic and Kokoro are listed but need a pipeline image with their speech-to-speech extra |
+| Turn-taking | Silero VAD + Smart Turn v3.2 (default), Silero VAD only |
+
+Applying a selection (console, or the same steps by hand):
+1. **Download** the missing pinned assets:
+   `docker compose --profile provision run --rm provision --blocks <ids>`.
+2. **Write `compose.blocks.yaml`.** It replaces the `llama` and `pipeline`
+   commands. The console also sets `COMPOSE_FILE=compose.yaml:compose.blocks.yaml`
+   in `.env`, so plain `docker compose` commands, and `smoke-test.sh`, use the
+   selection.
+3. **Restart:** `docker compose up -d --wait llama pipeline`. If the endpoint does
+   not come back, the previous `compose.blocks.yaml` is restored and the stack
+   restarted.
+4. **Record it** in `state/stack-selection.json`. The robot pages read it to offer
+   the matching voices and languages.
+
+To add a block, copy an entry in `stack/catalog.yaml`:
+- pin the Hugging Face revision;
+- list the files under `allow_patterns`;
+- give the flags;
+- set `verified: true` only after `scripts/smoke-test.sh` passed with it.
+
+The console shows the new block when you reload the page.
 
 ## Day-to-day commands
 
 ```bash
 docker compose ps                      # status
-docker compose logs -f pipeline        # logs (or: llama)
+docker compose logs -f pipeline        # logs (or: llama, console)
 docker compose restart pipeline        # e.g. to free the session slot
 docker compose down                    # stop
 docker compose up -d                   # start (waits for llama to be healthy first)
@@ -114,6 +192,9 @@ Both services use `restart: unless-stopped`, so they come back after a reboot
 unless you stopped them.
 
 ## Robot-side setup
+
+The console's **Start conversation** button does all of this for you. To do it
+by hand:
 
 1. **Find the Spark's address** on the network the robot uses: `setup.sh` prints
    them, or run `ip -4 addr`. For a Wi-Fi-only setup, use the Spark's Wi-Fi
@@ -186,6 +267,26 @@ python3 scripts/realtime_smoke.py --url ws://<spark-ip>:8765/v1/realtime   # fro
 The fixtures are 16 kHz mono PCM16 speech, generated with a desktop
 text-to-speech voice.
 
+### Console tests
+
+`tests/console_check.py` drives the console from another machine (`pip install websockets`):
+```bash
+python3 tests/console_check.py --console http://<spark-ip>:8090 [--robot <name>] [--moves]
+```
+What it does:
+- **Discovery and connect:** refreshes discovery and runs the connect flow;
+- **REST:** calls the daemon REST paths the pages use;
+- **JSON-RPC:** calls the app's JSON-RPC methods through the console's
+  WebSocket bridge and checks that notifications are relayed.
+
+State-changing calls are only made against the simulator.
+
+`tests/robot-sim/` builds a simulated robot for testing without hardware:
+- the real `reachy-mini` daemon in mockup mode;
+- a stand-in conversation app with the same JSON-RPC methods.
+
+See its README.
+
 These tests exercise the server with recorded audio. They do not test a physical
 robot's microphone, speaker or movement.
 
@@ -203,8 +304,9 @@ robot's microphone, speaker or movement.
 | Smart Turn | `pipecat-ai/smart-turn-v3@f766f81d` `smart-turn-v3.2-cpu.onnx` |
 | Silero VAD | `snakers4/silero-vad@7e30209a` (v6.2.1), unpacked as the torch.hub `master` cache |
 
-Model revisions are listed in `models.lock.json`. `provision` downloads them and
-points each repo's `refs/main` at the pinned commit.
+Model revisions are listed per building block in `stack/catalog.yaml`. `provision`
+downloads the active blocks' assets and points each repo's `refs/main` at the
+pinned commit.
 
 **Reproducibility caveat:** upstream `speech-to-speech` ships no `uv.lock`, so the
 Python dependencies are resolved at build time. `pins-pipeline-freeze.txt` records
@@ -245,18 +347,24 @@ identical, and the online and offline tests passed.
 
 | Path | Purpose |
 |---|---|
-| `compose.yaml` | Production stack (`llama`, `pipeline`), plus `provision` / `smoke` / `pipeline-base` profiles |
+| `compose.yaml` | Production stack (`llama`, `pipeline`, `console`), plus `provision` / `smoke` / `pipeline-base` profiles |
 | `compose.test.yaml`, `compose.offline.yaml` | Test overlays: no published port; no egress |
 | `.env.example` | All pins and tunables; copy to `.env` |
-| `models.lock.json` | Pinned model repos, revisions and files |
+| `stack/catalog.yaml` | Building blocks per stage, with pinned model revisions and files |
+| `console/` | Web console (backend `app/`, pages `static/`, `Dockerfile`) |
 | `docker/Dockerfile.spark` | GB10 overlay on the upstream image |
 | `patches/` | Patches applied to upstream source before building |
 | `scripts/` | `setup.sh`, `build.sh`, `fetch-upstream.sh`, `provision.py`, `smoke-test.sh`, `realtime_smoke.py` |
 | `tests/fixtures/` | WAV fixtures for the Realtime test |
+| `tests/console_check.py`, `tests/robot-sim/` | Console end-to-end check and a simulated robot |
 | `docs/architecture.svg` | The architecture illustration above |
 
-`cache/` (models), `upstream/` (cloned source), `.env` and `tests/output/` are
-created locally and are git-ignored.
+These are created locally and git-ignored:
+- `cache/` (models);
+- `upstream/` (cloned source);
+- `.env`;
+- `compose.blocks.yaml` and `state/` (console selection and added robots);
+- `tests/output/`.
 
 ## Optional Reachy features that still need internet
 
@@ -271,13 +379,21 @@ The voice pipeline is local, but these Conversation App features are not:
 
 ## Known limitations
 
+- **Console tested only against the simulator so far.** The console has been
+  tested against `tests/robot-sim` (the real daemon plus a stand-in app), not
+  yet against a physical robot running the real Conversation App.
+- **Voice names belong to the voice stack.** The Conversation App itself only
+  knows Qwen3-TTS's 9 voice names. The console offers the active TTS block's
+  voices instead. With a block that has no voices (MMS), the robot's voice
+  setting is ignored by the server.
+
 - **One concurrent session.** Restart `pipeline` if a stale client holds the slot.
 - **Camera / vision tools don't work:** the LLM is text-only.
 - **Emotion and dance tool calls** depend on Gemma 4 E4B choosing to call the app's
   tools. They are not covered by the smoke test.
 - **Qwen3-TTS backend:** only the GGML backend works at the pinned upstream commit.
 
-## Validation (reference run, 2026-12-12)
+## Validation (reference runs, 2026-12-12 and 2026-12-15)
 
 | Test | Result |
 |---|---|
@@ -291,6 +407,10 @@ The voice pipeline is local, but these Conversation App features are not:
 | Recreated containers with intact caches and egress blocked: same voice test (2 runs) | ✅ |
 | LAN: full Realtime test from another host to the Spark's wired address | ✅ |
 | From-scratch `git clone` + `scripts/setup.sh` (no-cache build, fresh model download), then `smoke-test.sh` online and `--offline` (2026-12-14) | ✅ |
+| Console: discovery via mDNS, connect flow (start app → `backend.config` → connected), daemon REST calls incl. moves, JSON-RPC methods through the WebSocket bridge, notification relay, from another host (`tests/console_check.py` against `tests/robot-sim`, 2026-12-15) | ✅ 35/35 |
+| Console pages render in Chromium (robots, robot tabs, voice stack) against the simulator | ✅ |
+| Block switching through the console, each followed by the voice test: Smart Turn off; Whisper large-v3-turbo + MMS-TTS; Gemma 4 26B-A4B; Gemma 4 12B; Gemma 4 E4B Q8_0; back to defaults (offline test) | ✅ all passed. Whisper + MMS: 6.6 s to first audio (others 0.2 s) |
+| Console against a physical robot running the real Conversation App | ⏸ not yet verified |
 | Physical robot end to end: microphone, speaker, movement, barge-in on the robot | ⏸ not yet verified; fixture tests do not cover it |
 
 ## License

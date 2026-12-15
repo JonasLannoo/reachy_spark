@@ -1,4 +1,4 @@
-import { api, el, $, chip, toast, busy, markNav, followJob, languageName } from "./common.js";
+import { api, el, fill, $, chip, toast, busy, markNav, followJob, languageName } from "./common.js";
 
 markNav("stack");
 let overview = null;
@@ -31,7 +31,7 @@ function details(block) {
 
 function render() {
   const box = $("#slots");
-  box.replaceChildren();
+  fill(box, );
   for (const [slot, meta] of Object.entries(overview.slots)) {
     const blocks = overview.blocks.filter((b) => b.slot === slot);
     const tiles = blocks.map((block) => {
@@ -68,7 +68,7 @@ function renderChanges() {
     const b = overview.blocks.find((x) => x.id === selection[slot]);
     return b && b.assets?.length && !b.downloaded;
   });
-  $("#changes").replaceChildren(el("strong", {}, `${changed.length} change${changed.length > 1 ? "s" : ""}: `),
+  fill($("#changes"), el("strong", {}, `${changed.length} change${changed.length > 1 ? "s" : ""}: `),
     changed.map((slot) => `${overview.slots[slot].title} → ${blockName(selection[slot])}`).join(" · "),
     needsDownload ? el("div.small", {}, "Some blocks will be downloaded first (needs internet).") : "");
 }
@@ -85,16 +85,16 @@ async function loadStatus() {
     el("td", {}, el("strong", {}, svc.service)),
     el("td", {}, svc.state === "running" ? chip(svc.health ? `running · ${svc.health}` : "running", svc.health === "unhealthy" ? "bad" : "ok", true) : chip(svc.state || "–", "bad", true)),
     el("td.small.muted", {}, svc.status || "")));
-  $("#services").replaceChildren(el("tr", {}, el("th", {}, "Service"), el("th", {}, "State"), el("th", {}, "")), ...rows);
+  fill($("#services"), el("tr", {}, el("th", {}, "Service"), el("th", {}, "State"), el("th", {}, "")), ...rows);
   if (s.compose_error) $("#services").append(el("tr", {}, el("td", { colspan: "3" }, chip("docker compose error", "bad"), " ", s.compose_error)));
-  $("#endpoint-state").replaceChildren(s.endpoint_ok ? chip(`Voice endpoint answering on port ${s.voice_port}`, "ok", true)
+  fill($("#endpoint-state"), s.endpoint_ok ? chip(`Voice endpoint answering on port ${s.voice_port}`, "ok", true)
     : chip(`Voice endpoint not answering on port ${s.voice_port}`, "bad", true));
   $("#endpoint").textContent = `voice endpoint :${s.voice_port}`;
 }
 
 function confirmApply() {
   const changed = changedSlots();
-  $("#confirm-text").replaceChildren(
+  fill($("#confirm-text"), 
     el("ul", {}, changed.map((slot) => el("li", {}, `${overview.slots[slot].title}: ${blockName(overview.applied[slot])} → `, el("strong", {}, blockName(selection[slot]))))),
     el("p.small.muted", {}, "The llama and pipeline containers restart. A conversation in progress drops for about a minute and the robot app reconnects by itself. If the new blocks do not start, the previous configuration is restored automatically."));
   const dialog = $("#confirm");

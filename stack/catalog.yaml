@@ -9,6 +9,7 @@
 # Add a block by copying an entry. Fields:
 #   id, slot, name, description   identification shown in the console
 #   verified                      true only after scripts/smoke-test.sh passed with it
+#                                 (shown as "Tested"; the voice test uses English fixtures)
 #   assets                        pinned downloads (same format as common_assets)
 #   requires_extra                speech-to-speech extra missing from the pipeline image;
 #                                 the console shows the block but does not apply it
@@ -74,7 +75,7 @@ blocks:
     slot: llm
     name: Gemma 4 E4B Instruct · Q8_0
     description: Same model at higher precision. Slightly better answers, a bit slower.
-    verified: false
+    verified: true
     size_gb: 8.0
     vram_gb: 11
     license: apache-2.0
@@ -90,7 +91,7 @@ blocks:
     slot: llm
     name: Gemma 4 12B Instruct · Q4_0
     description: Dense 12B model. Better language quality and tool use, slower replies.
-    verified: false
+    verified: true
     size_gb: 7.2
     vram_gb: 12
     license: apache-2.0
@@ -106,7 +107,7 @@ blocks:
     slot: llm
     name: Gemma 4 26B-A4B Instruct · Q4_0
     description: Mixture of experts with about 4B active parameters per token. Best quality here, still fast.
-    verified: false
+    verified: true
     size_gb: 14.6
     vram_gb: 20
     license: apache-2.0
@@ -134,8 +135,8 @@ blocks:
   - id: whisper-large-v3-turbo
     slot: stt
     name: OpenAI Whisper large-v3-turbo
-    description: Whisper through transformers. Many more languages, slower than Parakeet.
-    verified: false
+    description: Whisper through transformers. Many more languages. With MMS the first reply took about 6.6 s to start (vs 0.2 s for the defaults).
+    verified: true
     size_gb: 1.6
     license: mit
     languages: [en, zh, de, es, ru, ko, fr, ja, pt, tr, pl, ca, nl, ar, sv, it, id, hi, fi, vi, he, uk, el, ms, cs, ro, da, hu, ta, no, th, ur, hr, bg, lt, la, mi, ml, cy, sk, te, fa, lv, bn, sr, az, sl, kn, et, mk, br, eu, is, hy, ne, mn, bs, kk, sq, sw, gl, mr, pa, si, km, sn, yo, so, af, oc, ka, be, tg, sd, gu, am, yi, lo, uz, fo, ht, ps, tk, nn, mt, sa, lb, my, bo, tl, mg, as, tt, haw, ln, ha, ba, jw, su, yue]
@@ -163,8 +164,8 @@ blocks:
   - id: facebook-mms
     slot: tts
     name: Facebook MMS-TTS (VITS)
-    description: One small model per language, including Dutch. Sounds robotic; non-commercial licence. Provisioned for en, nl, fr, de.
-    verified: false
+    description: One small model per language, including Dutch. Sounds robotic; non-commercial licence. Provisioned for en, nl, fr, de. Tested in English only.
+    verified: true
     size_gb: 0.6
     license: cc-by-nc-4.0
     languages: [en, nl, fr, de]
@@ -223,7 +224,7 @@ blocks:
     slot: turn
     name: Silero VAD only
     description: Ends your turn after a fixed silence. Reacts faster, interrupts you more often.
-    verified: false
+    verified: true
     license: mit
     languages: multilingual
     pipeline_args: [--no_smart_turn]

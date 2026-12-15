@@ -1,4 +1,4 @@
-import { api, el, $, chip, toast, timeAgo, busy, markNav, ROBOT_SVG, languageName } from "./common.js";
+import { api, el, fill, $, chip, toast, timeAgo, busy, markNav, ROBOT_SVG, languageName } from "./common.js";
 
 markNav("robots");
 const list = $("#robots");
@@ -36,9 +36,9 @@ function robotCard(robot) {
 }
 
 function render(data) {
-  list.replaceChildren();
+  fill(list, );
   $("#last-refresh").textContent = `Last refresh: ${timeAgo(data.last_refresh)}`;
-  $("#mdns-warning").replaceChildren(data.mdns_error ? el("div.panel", {}, chip("mDNS problem", "warn"), " ", data.mdns_error) : "");
+  fill($("#mdns-warning"), data.mdns_error ? el("div.panel", {}, chip("mDNS problem", "warn"), " ", data.mdns_error) : "");
   if (!data.robots.length) {
     list.append(el("div.panel.empty", {},
       el("div", { html: ROBOT_SVG }),
@@ -75,7 +75,7 @@ async function loadInfo() {
   const urls = info.spark_addresses.map((a) => el("div", {}, el("code", {}, `ws://${a.address}:${info.voice_port}/v1/realtime`), el("span.muted", {}, `  ${a.interface}`)));
   $("#endpoint").textContent = info.spark_addresses[0] ? `voice endpoint ${info.spark_addresses[0].address}:${info.voice_port}` : "";
   const s = info.stack;
-  $("#spark-info").replaceChildren(
+  fill($("#spark-info"), 
     el("div", {}, el("strong", {}, "Voice endpoint"), ...urls),
     el("hr"),
     el("dl.kv", {},

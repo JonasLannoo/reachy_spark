@@ -40,6 +40,12 @@ export function el(spec, attrs = {}, ...children) {
   return node;
 }
 
+// replaceChildren that skips null/undefined/false (the DOM would print them as text).
+export function fill(node, ...children) {
+  node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
 export function $(selector, root = document) { return root.querySelector(selector); }
 export function $all(selector, root = document) { return [...root.querySelectorAll(selector)]; }
 
@@ -102,10 +108,10 @@ export function followJob(container, job, { onDone } = {}) {
   const icons = { running: "", done: "✓", failed: "✕", warning: "!" };
 
   function render(state) {
-    status.replaceChildren(
+    fill(status, 
       state.status === "running" ? chip("Running", "info") :
       state.status === "succeeded" ? chip("Done", "ok") : chip("Failed", "bad"));
-    steps.replaceChildren(...state.steps.map((s) => el(`li.${s.state}`, {},
+    fill(steps, ...state.steps.map((s) => el(`li.${s.state}`, {},
       el("span.icon", {}, s.state === "running" ? el("span.spinner") : icons[s.state] ?? ""),
       el("div", {}, s.text, s.detail ? el("div.detail", {}, s.detail) : null))));
     if (state.error) steps.append(el("li.failed", {}, el("span.icon", {}, "✕"), el("div", {}, el("strong", {}, state.error))));

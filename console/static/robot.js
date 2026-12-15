@@ -1,4 +1,4 @@
-import { api, el, $, $all, chip, toast, busy, markNav, languageName, followJob, ROBOT_SVG } from "./common.js";
+import { api, el, fill, $, $all, chip, toast, busy, markNav, languageName, followJob, ROBOT_SVG } from "./common.js";
 
 markNav("robots");
 const robotId = new URLSearchParams(location.search).get("id");
@@ -7,6 +7,8 @@ const enc = encodeURIComponent(robotId);
 let info = null;          // /api/info (stack voices/languages, Spark addresses)
 let robot = null;         // /api/robots/<id>
 let status = null;        // conversation.status
+let markReady;
+const ready = new Promise((resolve) => { markReady = resolve; });  // page data loaded
 
 // ======================================================================= JSON-RPC over the console bridge
 class Rpc {
@@ -69,9 +71,9 @@ const rest = (method, path, body) => api(`/api/robots/${enc}/rest/${path}`, { me
 async function loadRobot() {
   robot = await api(`/api/robots/${enc}`);
   document.title = `${robot.name || robot.host} · Reachy Spark`;
-  $("#robot-title").replaceChildren(el("span", { html: ROBOT_SVG }),
+  fill($("#robot-title"), el("span", { html: ROBOT_SVG }),
     el("div", {}, el("h1", {}, robot.name || robot.host), el("div.muted.small.mono", {}, `${robot.host}:${robot.port}`)));
-  $("#robot-badges").replaceChildren(
+  fill($("#robot-badges"), 
     robot.online ? chip("Robot online", "ok", true) : chip("Robot not reachable", "bad", true),
     robot.daemon_state ? chip(`daemon ${robot.daemon_state}`) : null,
     robot.simulation ? chip("simulation", "warn") : null,
@@ -81,16 +83,16 @@ async function loadRobot() {
 function fillSparkHosts() {
   const select = $("#spark-host");
   const auto = robot?.suggested_spark_address;
-  select.replaceChildren(el("option", { value: "" }, auto ? `Automatic (${auto})` : "Automatic"),
+  fill(select, el("option", { value: "" }, auto ? `Automatic (${auto})` : "Automatic"),
     ...info.spark_addresses.map((a) => el("option", { value: a.address }, `${a.address} (${a.interface})`)));
 }
 
-function sparkAddresses() { return new Set(info.spark_addresses.map((a) => a.address)); }
+function sparkAddresses() { return new Set((info?.spark_addresses || []).map((a) => a.address)); }
 
 function renderBackendLine() {
   const line = $("#backend-line");
   if (!rpc.isOpen) {
-    line.replaceChildren(chip("App not running", "warn"), " ",
+    fill(line, chip("App not running", "warn"), " ",
       rpc.lastError ? "The conversation app does not answer on port 7860. " : "", "Press “Start conversation” to start it on the robot and connect it to this Spark.");
     $("#connect").textContent = "▶ Start conversation";
     return;
@@ -104,7 +106,7 @@ function renderBackendLine() {
   else if (!toThisSpark) parts.push(chip("Points at another server", "warn"), " ", el("code", {}, target));
   else parts.push(chip(status.backend_connection_state || "not connected", "warn"), " ", el("code", {}, target),
     status.backend_error ? el("div.small", {}, status.backend_error) : "");
-  line.replaceChildren(...parts);
+  fill(line, ...parts);
   $("#connect").textContent = status.backend_connected && toThisSpark ? "↻ Reconnect" : "▶ Start conversation";
 }
 
@@ -128,9 +130,9 @@ $("#connect").addEventListener("click", async () => {
 });
 
 rpc.stateHandlers.add((open) => {
-  $("#rpc-state").replaceChildren(open ? chip("app control connected", "ok", true) : chip("app control offline", "", true));
+  fill($("#rpc-state"), open ? chip("app control connected", "ok", true) : chip("app control offline", "", true));
   renderBackendLine();
-  if (open) onAppConnected();
+  if (open) ready.then(onAppConnected);
 });
 
 // ======================================================================= conversation tab
@@ -174,7 +176,7 @@ rpc.handlers.add((method, params) => {
 
 async function loadHistory() {
   const { events } = await rpc.call("conversation.history");
-  transcript.replaceChildren();
+  fill(transcript, );
   lastBubble.user = lastBubble.assistant = null;
   for (const event of events || []) if (event.method === "conversation.transcript") addTranscript({ ...event.params, final: true });
 }
@@ -182,7 +184,7 @@ async function loadHistory() {
 function renderConvStatus() {
   const s = status || {};
   const yes = (v) => (v ? "on" : "off");
-  $("#conv-status").replaceChildren(
+  fill($("#conv-status"), 
     el("dt", {}, "Personality"), el("dd", {}, s.personality || "–"),
     el("dt", {}, "Voice"), el("dd", {}, s.voice || "–"),
     el("dt", {}, "Language"), el("dd", {}, languageName(s.language)),
@@ -227,13 +229,13 @@ function stackVoices() { return info?.stack?.voices || []; }
 async function loadPersonas() {
   personas = await rpc.call("personalities.list");
   const select = $("#persona-select");
-  select.replaceChildren(...personas.choices.map((name) => el("option", { value: name, selected: name === personas.current }, name)));
+  fill(select, ...personas.choices.map((name) => el("option", { value: name, selected: name === personas.current }, name)));
   $("#persona-startup").textContent = personas.locked
     ? `This app is locked to “${personas.locked_to}”.`
     : `Starts with: ${personas.startup || "default"}`;
   const all = await rpc.call("personalities.all");
   allPersonas = all.personalities || [];
-  $("#edit-select").replaceChildren(el("option", { value: "" }, "— choose a personality to edit —"),
+  fill($("#edit-select"), el("option", { value: "" }, "— choose a personality to edit —"),
     ...allPersonas.map((p) => el("option", { value: p.name }, p.name)));
 }
 
@@ -249,7 +251,7 @@ async function loadVoice() {
   const select = $("#voice-select");
   const note = $("#voice-note");
   if (!voices.length) {
-    select.replaceChildren(el("option", {}, "(one voice per language)"));
+    fill(select, el("option", {}, "(one voice per language)"));
     select.disabled = true;
     $("#voice-apply").disabled = $("#voice-save").disabled = true;
     note.textContent = `The active text-to-speech block (${info.stack.names.tts}) has no selectable voices.`;
@@ -258,7 +260,7 @@ async function loadVoice() {
   select.disabled = false;
   $("#voice-apply").disabled = $("#voice-save").disabled = false;
   const options = voices.includes(current) || !current ? voices : [current, ...voices];
-  select.replaceChildren(...options.map((v) => el("option", { value: v, selected: v === current },
+  fill(select, ...options.map((v) => el("option", { value: v, selected: v === current },
     v + (voices.includes(v) ? "" : " (not offered by the current voice stack)"))));
   note.textContent = `Voices of ${info.stack.names.tts}. Current: ${current || "default"}.`;
 }
@@ -276,7 +278,7 @@ async function loadLanguage() {
   const supported = info?.stack?.languages || [];
   const codes = ["auto", ...supported];
   if (lang.language && !codes.includes(lang.language)) codes.push(lang.language);
-  $("#language-select").replaceChildren(...codes.map((code) => el("option", { value: code, selected: code === lang.language },
+  fill($("#language-select"), ...codes.map((code) => el("option", { value: code, selected: code === lang.language },
     languageName(code) + (code !== "auto" && !supported.includes(code) ? " — not supported by the current voice stack" : ""))));
   $("#language-note").textContent =
     `Languages offered are those both the speech-to-text (${info.stack.names.stt}) and the text-to-speech (${info.stack.names.tts}) handle. ` +
@@ -299,7 +301,7 @@ function fillEditor(p) {
   const voice = p && !p.uses_default_voice ? p.voice : "";
   const options = ["", ...voices];
   if (voice && !voices.includes(voice)) options.push(voice);
-  $("#edit-voice").replaceChildren(...options.map((v) => el("option", { value: v, selected: v === voice }, v || "(default voice)")));
+  fill($("#edit-voice"), ...options.map((v) => el("option", { value: v, selected: v === voice }, v || "(default voice)")));
   $("#edit-note").textContent = p ? "" : "New personality: give it a name, instructions and tools.";
 }
 $("#edit-select").addEventListener("change", () => fillEditor(allPersonas.find((p) => p.name === $("#edit-select").value)));
@@ -363,10 +365,10 @@ async function loadMemory() {
   const m = await rpc.call("memory.list");
   const box = $("#memory-list");
   if (!m.facts?.length) {
-    box.replaceChildren(el("p.muted", {}, m.enabled ? "Nothing remembered yet." : "Memory is switched off (Behaviour tab)."));
+    fill(box, el("p.muted", {}, m.enabled ? "Nothing remembered yet." : "Memory is switched off (Behaviour tab)."));
     return;
   }
-  box.replaceChildren(el("p.muted.small", {}, `${m.facts.length} of at most ${m.max_facts} facts`),
+  fill(box, el("p.muted.small", {}, `${m.facts.length} of at most ${m.max_facts} facts`),
     ...m.facts.map((f) => el("div.row.spread", { style: "border-bottom:1px solid var(--line);padding:8px 0" },
       el("span", {}, f.text ?? f.fact ?? f.content ?? JSON.stringify(f)),
       el("button.ghost", { onclick: async () => { await rpc.call("memory.forget", { id: f.id }); loadMemory(); } }, "Forget"))));
@@ -384,7 +386,7 @@ const fmt = (v, digits = 1) => (typeof v === "number" ? v.toFixed(digits) : "–
 
 async function loadDaemon() {
   const d = await rest("GET", "daemon/status");
-  $("#daemon-status").replaceChildren(
+  fill($("#daemon-status"), 
     el("dt", {}, "Name"), el("dd", {}, d.robot_name),
     el("dt", {}, "State"), el("dd", {}, d.state),
     el("dt", {}, "Version"), el("dd", {}, d.version || "–"),
@@ -455,14 +457,14 @@ async function pollLive() {
     const s = await rest("GET", "state/full");
     const p = s.head_pose || {};
     const a = s.antennas_position || [];
-    $("#live-state").replaceChildren(
+    fill($("#live-state"), 
       el("dt", {}, "Head position"), el("dd", {}, `x ${fmt((p.x ?? 0) * 1000)} · y ${fmt((p.y ?? 0) * 1000)} · z ${fmt((p.z ?? 0) * 1000)} mm`),
       el("dt", {}, "Head rotation"), el("dd", {}, `roll ${fmt(deg(p.roll ?? 0))}° · pitch ${fmt(deg(p.pitch ?? 0))}° · yaw ${fmt(deg(p.yaw ?? 0))}°`),
       el("dt", {}, "Body"), el("dd", {}, `${fmt(deg(s.body_yaw ?? 0))}°`),
       el("dt", {}, "Antennas"), el("dd", {}, `right ${fmt(deg(a[0] ?? 0))}° · left ${fmt(deg(a[1] ?? 0))}°`),
       el("dt", {}, "Motors"), el("dd", {}, s.control_mode || "–"));
   } catch (err) {
-    $("#live-state").replaceChildren(el("dd.muted", {}, `No live state: ${err.message}`));
+    fill($("#live-state"), el("dd.muted", {}, `No live state: ${err.message}`));
   }
 }
 
@@ -475,8 +477,8 @@ async function loadVolume() {
   try {
     const sounds = await rest("GET", "media/sounds");
     const names = Object.values(sounds || {}).find(Array.isArray) || [];
-    $("#sound-select").replaceChildren(...(names.length ? names : ["(no sounds)"]).map((n) => el("option", { value: n }, n)));
-  } catch { $("#sound-select").replaceChildren(el("option", {}, "(sounds unavailable)")); }
+    fill($("#sound-select"), ...(names.length ? names : ["(no sounds)"]).map((n) => el("option", { value: n }, n)));
+  } catch { fill($("#sound-select"), el("option", {}, "(sounds unavailable)")); }
 }
 for (const [id, path] of [["vol-speaker", "volume/set"], ["vol-mic", "volume/microphone/set"]]) {
   $(`#${id}`).addEventListener("input", (e) => { $(`#${id}-v`).textContent = `${e.currentTarget.value}%`; });
@@ -491,7 +493,7 @@ $("#sound-stop").addEventListener("click", (e) => busy(e.currentTarget, () => re
 $("#dataset-list").addEventListener("click", (e) => busy(e.currentTarget, async () => {
   const dataset = $("#dataset").value.trim();
   const moves = await rest("GET", `move/recorded-move-datasets/list/${dataset}`);
-  $("#moves").replaceChildren(...(moves || []).map((name) => el("button", {
+  fill($("#moves"), ...(moves || []).map((name) => el("button", {
     onclick: (ev) => busy(ev.currentTarget, () => rest("POST", `move/play/recorded-move-dataset/${dataset}/${encodeURIComponent(name)}`)),
   }, name)));
   if (!moves?.length) toast("No moves found in this dataset", "error");
@@ -500,13 +502,13 @@ $("#dataset-list").addEventListener("click", (e) => busy(e.currentTarget, async 
 async function loadApps() {
   const [current, installed, startup] = await Promise.all([
     rest("GET", "apps/current-app-status"), rest("GET", "apps/list-available/installed"), rest("GET", "apps/startup-app")]);
-  $("#app-status").replaceChildren(
+  fill($("#app-status"), 
     el("dt", {}, "Running app"), el("dd", {}, current?.info?.name || "none"),
     el("dt", {}, "State"), el("dd", {}, current?.state || "–"),
     current?.error ? el("dt", {}, "Error") : null, current?.error ? el("dd", {}, current.error) : null);
   const names = (installed || []).map((a) => a.name);
-  $("#app-select").replaceChildren(...names.map((n) => el("option", { value: n, selected: n === current?.info?.name }, n)));
-  $("#startup-select").replaceChildren(el("option", { value: "" }, "(none)"),
+  fill($("#app-select"), ...names.map((n) => el("option", { value: n, selected: n === current?.info?.name }, n)));
+  fill($("#startup-select"), el("option", { value: "" }, "(none)"),
     ...names.map((n) => el("option", { value: n, selected: n === startup?.startup_app }, n)));
 }
 $("#app-start").addEventListener("click", (e) => busy(e.currentTarget, async () => { await rest("POST", `apps/start-app/${$("#app-select").value}`); await loadApps(); }));
@@ -526,7 +528,7 @@ const RPC_METHODS = ["conversation.status", "conversation.history", "conversatio
   "voices.save", "language.get", "language.set", "gestures.set_enabled", "gestures.set_level", "speech.config", "memory.list",
   "memory.forget", "memory.clear", "memory.set_enabled", "vision.get", "vision.set", "tool_spaces.list", "tool_spaces.add",
   "tool_spaces.remove", "profile_tools.get", "profile_tools.save", "profile_tools.reset", "rfid.status"];
-$("#rpc-methods").replaceChildren(...RPC_METHODS.map((m) => el("option", { value: m })));
+fill($("#rpc-methods"), ...RPC_METHODS.map((m) => el("option", { value: m })));
 $("#raw-rpc").addEventListener("click", (e) => busy(e.currentTarget, async () => {
   let params;
   try { params = JSON.parse($("#raw-params").value || "{}"); } catch { throw new Error("Params must be valid JSON"); }
@@ -588,11 +590,14 @@ async function onAppConnected() {
   try {
     [info] = await Promise.all([api("/api/info"), loadRobot()]);
     fillSparkHosts();
+    fillEditor(null);
     renderBackendLine();
     renderConvStatus();
     const hash = location.hash.slice(1);
     if (hash && document.getElementById(`tab-${hash}`)) showTab(hash);
   } catch (err) {
     toast(err.message, "error");
+  } finally {
+    markReady();
   }
 })();

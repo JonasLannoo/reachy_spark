@@ -50,6 +50,8 @@ p.lead { color: var(--muted); margin: 0 0 22px; }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: 0 1px 2px #0f172a0a; }
 .panel + .panel { margin-top: 16px; }
+.grid > .panel + .panel { margin-top: 0; }
+.row.spread > .grow { flex: 1 1 420px; }
 .section { margin-top: 22px; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 
