@@ -114,7 +114,7 @@ async def refresh_robots() -> dict[str, Any]:
 async def add_robot(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     host = str(payload.get("host", "")).strip()
     if not host or "/" in host or " " in host:
-        raise HTTPException(400, "enter an IP address or hostname, e.g. 10.15.1.23 or reachy-mini.local")
+        raise HTTPException(400, "enter an IP address or hostname, e.g. 192.168.1.23 or reachy-mini.local")
     port = int(payload.get("port") or settings.daemon_port)
     return await discovery.add_manual(host, port)
 

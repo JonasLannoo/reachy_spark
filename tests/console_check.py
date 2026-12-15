@@ -111,7 +111,7 @@ async def rpc_checks(base: str, rid: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--console", required=True, help="e.g. http://10.15.211.247:8090")
+    parser.add_argument("--console", required=True, help="e.g. http://192.168.1.10:8090")
     parser.add_argument("--robot", help="robot name or host (default: first online robot)")
     parser.add_argument("--moves", action="store_true", help="also send small head/antenna moves")
     args = parser.parse_args()
