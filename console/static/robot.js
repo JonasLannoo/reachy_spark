@@ -73,11 +73,23 @@ async function loadRobot() {
   document.title = `${robot.name || robot.host} · Reachy Spark`;
   fill($("#robot-title"), el("span", { html: ROBOT_SVG }),
     el("div", {}, el("h1", {}, robot.name || robot.host), el("div.muted.small.mono", {}, `${robot.host}:${robot.port}`)));
+  renderStackLine();
   fill($("#robot-badges"), 
     robot.online ? chip("Robot online", "ok", true) : chip("Robot not reachable", "bad", true),
     robot.daemon_state ? chip(`daemon ${robot.daemon_state}`) : null,
     robot.simulation ? chip("simulation", "warn") : null,
     robot.version ? chip(`v${robot.version}`) : null);
+}
+
+function renderStackLine() {
+  const st = robot.stack;
+  const names = st.summary.names || {};
+  const blocks = [names.llm, names.stt, names.tts].filter(Boolean).join(" · ");
+  fill($("#stack-line"),
+    st.exists
+      ? [el("strong", {}, "Voice stack: "), `${st.name} (port ${st.port}) — ${blocks} `,
+         el("a", { href: `stack.html?stack=${encodeURIComponent(st.id)}` }, "change building blocks →")]
+      : [el("strong", {}, "Voice stack: "), `gets its own stack on the first Start conversation, with the shared stack's blocks (${blocks}).`]);
 }
 
 function fillSparkHosts() {
@@ -99,9 +111,11 @@ function renderBackendLine() {
   }
   if (!status) { line.textContent = "Reading the app status…"; return; }
   const target = `ws://${status.hf_direct_host}:${status.hf_direct_port}/v1/realtime`;
-  const toThisSpark = status.hf_connection_mode === "local" && sparkAddresses().has(status.hf_direct_host);
+  const ownPort = robot?.stack?.exists ? robot.stack.port : null;
+  const toThisSpark = status.hf_connection_mode === "local" && sparkAddresses().has(status.hf_direct_host)
+    && (ownPort === null || Number(status.hf_direct_port) === ownPort);
   const parts = [];
-  if (status.backend_connected && toThisSpark) parts.push(chip("Talking to this Spark", "ok", true), " ", el("code", {}, target));
+  if (status.backend_connected && toThisSpark) parts.push(chip("Talking to its own stack on this Spark", "ok", true), " ", el("code", {}, target));
   else if (status.hf_connection_mode !== "local") parts.push(chip("Uses Hugging Face cloud", "warn"), " Press the button to switch it to this Spark.");
   else if (!toThisSpark) parts.push(chip("Points at another server", "warn"), " ", el("code", {}, target));
   else parts.push(chip(status.backend_connection_state || "not connected", "warn"), " ", el("code", {}, target),
@@ -119,7 +133,7 @@ $("#connect").addEventListener("click", async () => {
       onDone: (state) => {
         toast(state.status === "succeeded" ? "Conversation is running on this Spark" : "Could not start the conversation", state.status === "succeeded" ? "ok" : "error");
         rpc.reconnectNow();
-        loadRobot().catch(() => {});
+        loadRobot().then(() => { if (activeTab === "persona") tabLoaders.persona(); }).catch(() => {});
       },
     });
   } catch (err) {
@@ -224,7 +238,9 @@ $("#say").addEventListener("click", (e) => busy(e.currentTarget, async () => {
 let personas = { choices: [], current: null };
 let allPersonas = [];
 
-function stackVoices() { return info?.stack?.voices || []; }
+// The robot's own voice stack (or what it gets on its first Start conversation).
+function stackSummary() { return robot?.stack?.summary || { voices: [], languages: [], names: {} }; }
+function stackVoices() { return stackSummary().voices || []; }
 
 async function loadPersonas() {
   personas = await rpc.call("personalities.list");
@@ -254,7 +270,7 @@ async function loadVoice() {
     fill(select, el("option", {}, "(one voice per language)"));
     select.disabled = true;
     $("#voice-apply").disabled = $("#voice-save").disabled = true;
-    note.textContent = `The active text-to-speech block (${info.stack.names.tts}) has no selectable voices.`;
+    note.textContent = `The active text-to-speech block (${stackSummary().names.tts}) has no selectable voices.`;
     return;
   }
   select.disabled = false;
@@ -262,7 +278,7 @@ async function loadVoice() {
   const options = voices.includes(current) || !current ? voices : [current, ...voices];
   fill(select, ...options.map((v) => el("option", { value: v, selected: v === current },
     v + (voices.includes(v) ? "" : " (not offered by the current voice stack)"))));
-  note.textContent = `Voices of ${info.stack.names.tts}. Current: ${current || "default"}.`;
+  note.textContent = `Voices of ${stackSummary().names.tts}. Current: ${current || "default"}.`;
 }
 $("#voice-apply").addEventListener("click", (e) => busy(e.currentTarget, async () => {
   const r = await rpc.call("voices.apply", { voice: $("#voice-select").value });
@@ -275,13 +291,13 @@ $("#voice-save").addEventListener("click", (e) => busy(e.currentTarget, async ()
 
 async function loadLanguage() {
   const lang = await rpc.call("language.get");
-  const supported = info?.stack?.languages || [];
+  const supported = stackSummary().languages || [];
   const codes = ["auto", ...supported];
   if (lang.language && !codes.includes(lang.language)) codes.push(lang.language);
   fill($("#language-select"), ...codes.map((code) => el("option", { value: code, selected: code === lang.language },
     languageName(code) + (code !== "auto" && !supported.includes(code) ? " — not supported by the current voice stack" : ""))));
   $("#language-note").textContent =
-    `Languages offered are those both the speech-to-text (${info.stack.names.stt}) and the text-to-speech (${info.stack.names.tts}) handle. ` +
+    `Languages offered are those both the speech-to-text (${stackSummary().names.stt}) and the text-to-speech (${stackSummary().names.tts}) handle. ` +
     `Personality “${lang.profile}”: ${lang.profile_language ? languageName(lang.profile_language) : "follows the general setting"}.`;
 }
 $("#language-apply").addEventListener("click", (e) => busy(e.currentTarget, async () => {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Voice stack · Reachy Spark</title>
+  <title>Voice stacks · Reachy Spark</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -11,32 +11,37 @@
     <div class="brand"><span class="dot"></span>Reachy Spark</div>
     <nav>
       <a href="index.html" data-page="robots">Robots</a>
-      <a href="stack.html" data-page="stack">Voice stack</a>
+      <a href="stack.html" data-page="stack">Voice stacks</a>
     </nav>
-    <div class="right" id="endpoint"></div>
+    <div class="right" id="memory"></div>
   </header>
 
   <main>
-    <h1>Voice stack</h1>
-    <p class="lead">Choose one building block per stage. Applying downloads what is missing, rewrites the Compose configuration and restarts the llama and pipeline containers. The robot pages then offer the voices and languages of the blocks you chose.</p>
-
-    <div class="grid two">
-      <div class="panel">
-        <div class="row spread"><h2>Running now</h2><button class="ghost" id="status-reload">↻</button></div>
-        <table class="services" id="services"></table>
-        <p class="small" id="endpoint-state"></p>
+    <div class="row spread">
+      <div class="grow">
+        <h1>Voice stacks</h1>
+        <p class="lead">Every robot has its own voice stack (its own llama + pipeline containers, port and building blocks), created on its first “Start conversation”. The shared stack on the main port serves robots you configure by hand.</p>
       </div>
-      <div class="panel">
-        <h2>Check the stack</h2>
-        <p class="muted small">Runs the end-to-end voice test (recorded questions, transcript, spoken reply, interruption) in a separate test stack. The robot's conversation keeps running. Takes 2–4 minutes.</p>
-        <div class="row">
-          <button id="test-online">▶ Run voice test</button>
-          <button id="test-offline">▶ Run offline voice test</button>
-        </div>
-      </div>
+      <button class="ghost" id="reload">↻ Refresh</button>
     </div>
 
-    <div id="slots"></div>
+    <div class="grid cards" id="stacks"></div>
+
+    <div class="panel section" id="job-panel" style="display:none"><div id="job"></div></div>
+
+    <div class="section">
+      <div class="row spread">
+        <div>
+          <h2 id="editor-title" style="font-size:22px">Building blocks</h2>
+          <p class="muted small" id="editor-sub" style="margin:0"></p>
+        </div>
+        <div class="row">
+          <button id="test-online">▶ Voice test</button>
+          <button id="test-offline">▶ Voice test without internet</button>
+        </div>
+      </div>
+      <div id="slots"></div>
+    </div>
 
     <div class="applybar" id="applybar">
       <div class="changes" id="changes">No changes.</div>
@@ -45,18 +50,16 @@
       <button id="reset">Reset</button>
       <button class="primary" id="apply" disabled>Apply &amp; restart stack</button>
     </div>
-
-    <div class="panel section" id="job-panel" style="display:none"><div id="job"></div></div>
   </main>
 
   <dialog id="preview-dialog">
-    <h2>compose.blocks.yaml</h2>
-    <p class="muted small">This file overrides the llama and pipeline commands from compose.yaml.</p>
+    <h2 id="preview-title">compose.blocks.yaml</h2>
+    <p class="muted small">This file overrides the llama and pipeline commands from compose.yaml for this stack.</p>
     <pre class="log" id="preview-text" style="max-height:60vh"></pre>
     <div class="row"><button id="preview-close">Close</button></div>
   </dialog>
-  <dialog id="confirm"><h2>Apply these building blocks?</h2><div id="confirm-text"></div>
-    <div class="row section"><button class="primary" id="confirm-yes">Apply &amp; restart</button><button id="confirm-no">Cancel</button></div></dialog>
+  <dialog id="confirm"><h2 id="confirm-title">Are you sure?</h2><div id="confirm-text"></div>
+    <div class="row section"><button class="primary" id="confirm-yes">Yes</button><button id="confirm-no">Cancel</button></div></dialog>
   <script type="module" src="stack.js"></script>
 </body>
 </html>

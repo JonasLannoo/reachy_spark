@@ -20,6 +20,7 @@ from websockets.asyncio.client import connect as ws_connect
 from .config import Settings
 from .jobs import Job, JobFailed
 from .netutil import source_address_towards
+from .stack import Stacks
 
 _ids = itertools.count(1)
 
@@ -120,9 +121,9 @@ async def find_conversation_app(robot: dict[str, Any], settings: Settings) -> st
     return next((n for n in names if n and "conversation" in n), None)
 
 
-async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark_host: str | None) -> dict[str, Any]:
-    """Make sure the conversation app runs on the robot and talks to this Spark's voice stack."""
-    voice_port = settings.voice_port
+async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark_host: str | None,
+                      stacks: Stacks) -> dict[str, Any]:
+    """Start this robot's own voice stack, start its conversation app and point the app at that stack."""
 
     step = job.step("Reach the robot daemon")
     try:
@@ -152,6 +153,15 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
     if not app_name:
         raise JobFailed("the conversation app is not installed on this robot; install it from the Reachy Mini app store")
     job.finish_step(step, detail=app_name)
+
+    step = job.step("Prepare this robot's own voice stack")
+    existing = stacks.stack_for_robot(robot)
+    if existing is None:
+        job.write("first connection: creating a stack with the shared stack's building blocks")
+    stack = await stacks.ensure_robot_stack(job, robot)
+    voice_port = stack["port"]
+    job.finish_step(step, detail=f"{stack['project']} on port {voice_port}"
+                    + (" (new; the first start takes a minute)" if existing is None else ""))
 
     step = job.step("Start the conversation app")
     _, current = await rest(robot, "GET", "apps/current-app-status")
@@ -215,4 +225,4 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
         state = (app_status or {}).get("backend_connection_state")
         error = (app_status or {}).get("backend_error")
         job.finish_step(step, "warning", f"not connected yet (state {state}{', ' + error if error else ''})")
-    return {"app": app_name, "spark_host": host, "voice_port": voice_port, "status": app_status}
+    return {"app": app_name, "spark_host": host, "voice_port": voice_port, "stack": stack["id"], "status": app_status}

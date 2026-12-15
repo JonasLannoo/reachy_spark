@@ -74,19 +74,19 @@ async function loadInfo() {
   const info = await api("/api/info");
   const urls = info.spark_addresses.map((a) => el("div", {}, el("code", {}, `ws://${a.address}:${info.voice_port}/v1/realtime`), el("span.muted", {}, `  ${a.interface}`)));
   $("#endpoint").textContent = info.spark_addresses[0] ? `voice endpoint ${info.spark_addresses[0].address}:${info.voice_port}` : "";
-  const s = info.stack;
-  fill($("#spark-info"), 
-    el("div", {}, el("strong", {}, "Voice endpoint"), ...urls),
+  const { stacks, memory } = await api("/api/stacks");
+  fill($("#spark-info"),
+    el("div", {}, el("strong", {}, "Shared voice endpoint (manual setups)"), ...urls),
     el("hr"),
-    el("dl.kv", {},
-      el("dt", {}, "Language model"), el("dd", {}, s.names.llm),
-      el("dt", {}, "Speech-to-text"), el("dd", {}, s.names.stt),
-      el("dt", {}, "Text-to-speech"), el("dd", {}, s.names.tts),
-      el("dt", {}, "Turn-taking"), el("dd", {}, s.names.turn),
-      el("dt", {}, "Voices"), el("dd", {}, s.voices.length ? s.voices.join(", ") : "one voice per language"),
-      el("dt", {}, "Languages"), el("dd", {}, s.languages.map(languageName).join(", ") || "–"),
-    ),
-    el("p", {}, el("a", { href: "stack.html" }, "Change the building blocks →")),
+    el("strong", {}, "Voice stacks"),
+    el("p.muted.small", { style: "margin:4px 0 8px" }, "Every robot gets its own stack on its first Start conversation."),
+    el("dl.kv", {}, stacks.flatMap((st) => [
+      el("dt", {}, `${st.name} · :${st.port}`),
+      el("dd", {}, st.status.running ? chip("running", "ok", true) : chip("stopped", "", true), " ",
+        [st.summary.names.llm, st.summary.names.tts].join(" · ")),
+    ])),
+    el("p.small.muted", {}, `Memory: ${memory.available_gb} GB free of ${memory.total_gb} GB`),
+    el("p", {}, el("a", { href: "stack.html" }, "Manage stacks and building blocks →")),
   );
 }
 

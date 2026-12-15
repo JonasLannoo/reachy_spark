@@ -26,7 +26,12 @@ def host_ipv4_addresses() -> list[dict[str, str]]:
 
 
 def source_address_towards(host: str) -> str | None:
-    """The local address the kernel would use to reach ``host`` (no packet is sent)."""
+    """The local address the kernel would use to reach ``host`` (no packet is sent).
+
+    A robot (or simulator) on this machine itself gets the matching LAN address.
+    """
+    if host in {a["address"] for a in host_ipv4_addresses()}:
+        return host
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((host, 9))

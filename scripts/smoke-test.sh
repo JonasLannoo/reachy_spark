@@ -4,6 +4,8 @@
 #   scripts/smoke-test.sh            # isolated stack, normal networking
 #   scripts/smoke-test.sh --offline  # isolated stack with container egress blocked
 #   scripts/smoke-test.sh --keep     # leave the test stack running afterwards
+#   scripts/smoke-test.sh --blocks state/stacks/<robot>/compose.blocks.yaml
+#                                    # test another stack's building blocks
 #
 # The test project (reachy-voice-test) publishes no ports, so it never competes
 # with the robot for the production endpoint's session slot. Containers are
@@ -11,18 +13,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-OFFLINE=0 KEEP=0
-for a in "$@"; do
-  case "$a" in
+OFFLINE=0 KEEP=0 BLOCKS=compose.blocks.yaml
+while [ $# -gt 0 ]; do
+  case "$1" in
     --offline) OFFLINE=1 ;;
     --keep) KEEP=1 ;;
-    *) echo "unknown option $a" >&2; exit 2 ;;
+    --blocks) BLOCKS="$2"; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 FILES=(-f compose.yaml)
 # Building blocks chosen in the console (stack page) override the default commands.
-[ -f compose.blocks.yaml ] && FILES+=(-f compose.blocks.yaml)
+[ -f "$BLOCKS" ] && FILES+=(-f "$BLOCKS")
 FILES+=(-f compose.test.yaml)
 [ "$OFFLINE" = 1 ] && FILES+=(-f compose.offline.yaml)
 DC=(docker compose -p reachy-voice-test "${FILES[@]}")

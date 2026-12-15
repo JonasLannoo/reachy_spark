@@ -110,11 +110,12 @@ class JobRunner:
         return job
 
 
-async def run_command(job: Job, *argv: str, cwd: str | None = None, timeout: float = 3600) -> int:
+async def run_command(job: Job, *argv: str, cwd: str | None = None, timeout: float = 3600,
+                      env: dict[str, str] | None = None) -> int:
     """Run a command, streaming its output into the job log. Returns the exit code."""
     job.write("$ " + " ".join(argv))
     proc = await asyncio.create_subprocess_exec(
-        *argv, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        *argv, cwd=cwd, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
     )
     assert proc.stdout is not None
 

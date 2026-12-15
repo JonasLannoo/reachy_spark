@@ -20,13 +20,13 @@ from .config import load_settings
 from .discovery import Discovery
 from .jobs import JobRunner
 from .netutil import host_ipv4_addresses, source_address_towards
-from .stack import Stack, StackError
+from .stack import SHARED, Stacks, StackError, host_memory_gb
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = load_settings()
 settings.state_dir.mkdir(parents=True, exist_ok=True)
 discovery = Discovery(settings.state_dir, settings.daemon_port)
-stack = Stack(settings)
+stacks = Stacks(settings)
 jobs = JobRunner()
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -84,7 +84,7 @@ async def info() -> dict[str, Any]:
         "spark_addresses": host_ipv4_addresses(),
         "voice_port": settings.voice_port,
         "app_port": settings.app_port,
-        "stack": stack.active_summary(),
+        "shared_stack": stacks.summary(stacks.get(SHARED)["selection"]),
         "password_protected": bool(settings.password),
         "mdns_error": discovery.mdns_error,
     }
@@ -124,10 +124,20 @@ async def remove_robot(robot_id: str) -> dict[str, Any]:
     return {"removed": discovery.remove(robot_id)}
 
 
+def _robot_stack(robot: dict[str, Any]) -> dict[str, Any]:
+    """The robot's own stack, or what it will get on its first Start conversation."""
+    stack = stacks.stack_for_robot(robot)
+    if stack is None:
+        selection = stacks.get(SHARED)["selection"]
+        return {"exists": False, "summary": stacks.summary(selection)}
+    return {"exists": True, "id": stack["id"], "name": stack["name"], "port": stack["port"],
+            "project": stack["project"], "summary": stacks.summary(stack["selection"])}
+
+
 @app.get("/api/robots/{robot_id}")
 async def robot_detail(robot_id: str) -> dict[str, Any]:
     robot = await discovery.probe(_robot(robot_id))
-    return {**robot, "suggested_spark_address": source_address_towards(robot["host"])}
+    return {**robot, "suggested_spark_address": source_address_towards(robot["host"]), "stack": _robot_stack(robot)}
 
 
 @app.post("/api/robots/{robot_id}/connect")
@@ -136,8 +146,8 @@ async def connect_robot(robot_id: str, payload: dict[str, Any] = Body(default={}
     spark_host = (payload.get("spark_host") or "").strip() or None
     return _start_job(
         "robot-connect", f"Connect {robot.get('name') or robot['host']}",
-        lambda job: robot_api.connect_job(job, robot, settings, spark_host),
-        exclusive=f"robot-{robot_id}",
+        lambda job: robot_api.connect_job(job, robot, settings, spark_host, stacks),
+        exclusive="stack",
     )
 
 
@@ -185,41 +195,77 @@ async def robot_rest(robot_id: str, path: str, request: Request) -> JSONResponse
     return JSONResponse(data, status_code=status)
 
 
-# ---------------------------------------------------------------------- voice stack
-@app.get("/api/stack")
-async def stack_overview() -> dict[str, Any]:
-    return stack.overview()
-
-
-@app.get("/api/stack/status")
-async def stack_status() -> dict[str, Any]:
-    return await stack.status()
-
-
-@app.post("/api/stack/preview")
-async def stack_preview(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+# ---------------------------------------------------------------------- voice stacks
+def _stack_call(fn: Any, *args: Any) -> Any:
     try:
-        return {"compose_override": stack.render_override(payload.get("selection") or {})}
+        return fn(*args)
     except StackError as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
-@app.post("/api/stack/apply")
-async def stack_apply(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+@app.get("/api/stacks")
+async def list_stacks() -> dict[str, Any]:
+    return await stacks.list_with_status()
+
+
+@app.get("/api/stacks/{stack_id}")
+async def stack_overview(stack_id: str) -> dict[str, Any]:
+    return _stack_call(stacks.overview, stack_id)
+
+
+@app.get("/api/stacks/{stack_id}/status")
+async def stack_status(stack_id: str) -> dict[str, Any]:
+    _stack_call(stacks.get, stack_id)
+    return await stacks.status(stack_id)
+
+
+@app.post("/api/stacks/{stack_id}/preview")
+async def stack_preview(stack_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    stack = _stack_call(stacks.get, stack_id)
+    return {"compose_override": _stack_call(stacks.render_override, payload.get("selection") or {}, stack["name"]),
+            "file": stack["override"]}
+
+
+@app.post("/api/stacks/{stack_id}/apply")
+async def stack_apply(stack_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    stack = _stack_call(stacks.get, stack_id)
     selection = payload.get("selection") or {}
-    try:
-        stack.validate(selection)
-    except StackError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return _start_job("stack-apply", "Apply building blocks", lambda job: stack.apply_job(job, selection),
-                      exclusive="stack")
+    _stack_call(stacks.validate, selection)
+    return _start_job("stack-apply", f"Apply building blocks to {stack['name']}",
+                      lambda job: stacks.apply_job(job, stack_id, selection), exclusive="stack")
 
 
-@app.post("/api/stack/test")
-async def stack_test(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+@app.post("/api/stacks/{stack_id}/test")
+async def stack_test(stack_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    stack = _stack_call(stacks.get, stack_id)
     offline = bool(payload.get("offline"))
-    title = "Voice test" + (" (offline)" if offline else "")
-    return _start_job("stack-test", title, lambda job: stack.smoke_job(job, offline), exclusive="stack")
+    title = f"Voice test: {stack['name']}" + (" (no internet)" if offline else "")
+    return _start_job("stack-test", title, lambda job: stacks.smoke_job(job, stack_id, offline), exclusive="stack")
+
+
+@app.post("/api/stacks/{stack_id}/start")
+async def stack_start(stack_id: str) -> dict[str, Any]:
+    stack = _stack_call(stacks.get, stack_id)
+    return _start_job("stack-start", f"Start {stack['name']}", lambda job: stacks.start_job(job, stack_id), exclusive="stack")
+
+
+@app.post("/api/stacks/{stack_id}/stop")
+async def stack_stop(stack_id: str) -> dict[str, Any]:
+    stack = _stack_call(stacks.get, stack_id)
+    return _start_job("stack-stop", f"Stop {stack['name']}", lambda job: stacks.stop_job(job, stack_id), exclusive="stack")
+
+
+@app.delete("/api/stacks/{stack_id}")
+async def stack_delete(stack_id: str) -> dict[str, Any]:
+    stack = _stack_call(stacks.get, stack_id)
+    if stack["kind"] == SHARED:
+        raise HTTPException(400, "the shared stack cannot be deleted; stop it instead")
+    return _start_job("stack-delete", f"Delete {stack['name']}", lambda job: stacks.delete_job(job, stack_id), exclusive="stack")
+
+
+@app.get("/api/memory")
+async def memory() -> dict[str, float]:
+    return host_memory_gb()
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

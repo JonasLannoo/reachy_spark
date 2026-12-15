@@ -7,8 +7,9 @@ Runs inside the pipeline image (it needs huggingface_hub and internet access):
     docker compose --profile provision run --rm provision --all             # every runnable block
 
 Assets come from stack/catalog.yaml: the ``common_assets`` plus the assets of
-the selected blocks. The selection is state/stack-selection.json (written by
-the console) or, if that does not exist, the catalog defaults.
+the selected blocks. The default selection is the shared stack's, from
+state/stacks.json (written by the console), or else the catalog defaults.
+The console passes --blocks for robot stacks.
 
 For every Hugging Face repo it downloads the pinned commit and writes
 ``refs/main`` to that commit. The services run with ``HF_HUB_OFFLINE=1``, so
@@ -38,7 +39,7 @@ from huggingface_hub import constants, snapshot_download
 
 DEPLOY = Path(os.environ.get("DEPLOY_DIR", "/deploy"))
 CATALOG = DEPLOY / "stack" / "catalog.yaml"
-SELECTION = DEPLOY / "state" / "stack-selection.json"
+STACKS = DEPLOY / "state" / "stacks.json"
 
 
 def pin_hf(entry: dict) -> None:
@@ -85,9 +86,11 @@ def selected_block_ids(catalog: dict, args: argparse.Namespace) -> list[str]:
     if args.blocks:
         ids = [s.strip() for s in args.blocks.split(",") if s.strip()]
     else:
+        # The shared stack's selection (written by the console), else the catalog defaults.
         selection = dict(catalog["defaults"])
-        if SELECTION.exists():
-            selection.update(json.loads(SELECTION.read_text()).get("selection", {}))
+        if STACKS.exists():
+            shared = json.loads(STACKS.read_text()).get("stacks", {}).get("shared", {})
+            selection.update(shared.get("selection", {}))
         ids = list(selection.values())
     unknown = [i for i in ids if i not in blocks]
     if unknown:
