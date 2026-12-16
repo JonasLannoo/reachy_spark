@@ -145,7 +145,13 @@ When you open an online robot in the console:
 - **Every time:** if the stack is not running, it starts, and the robot's
   Conversation App is pointed at it.
 - **Several robots:** each talks to its own stack, so they can talk at the same
-  time with different LLMs or voices.
+  time with different LLMs or voices. Robots are connected and their stacks
+  started, stopped or tested independently; only the container starts queue up
+  briefly, so each memory check sees the stacks that are already running.
+- **Ports stay with their robot.** A robot's Conversation App keeps retrying its
+  stack address even after that stack is stopped or removed, and a stack serves
+  one session. So a robot gets back the port it had before, and a new robot gets
+  a port no other robot has used (state/stacks.json, `ports`).
 
 Editing a robot's stack:
 - **Save** stores its new blocks.

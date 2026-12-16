@@ -298,7 +298,12 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
     else:
         state = (app_status or {}).get("backend_connection_state")
         error = (app_status or {}).get("backend_error")
-        job.finish_step(step, "warning", f"not connected yet (state {state}{', ' + error if error else ''})")
+        if error and "session slots" in error:
+            job.finish_step(step, "warning",
+                            f"port {voice_port} is taken by another client (probably another robot's app still set "
+                            "to this address); stop that robot's app or point it at its own stack")
+        else:
+            job.finish_step(step, "warning", f"not connected yet (state {state}{', ' + error if error else ''})")
 
     step = job.step("Match the robot's voice and language to the stack")
     try:

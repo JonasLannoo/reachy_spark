@@ -28,6 +28,7 @@ class Job:
     log: list[str] = field(default_factory=list)
     result: Any = None
     error: str | None = None
+    lock: str | None = None
 
     def step(self, text: str, state: str = "running") -> int:
         self.steps.append({"text": text, "state": state, "detail": ""})
@@ -82,10 +83,11 @@ class JobRunner:
         """Run ``work(job)`` in the background. ``exclusive`` names a lock shared by conflicting jobs."""
         if exclusive:
             if exclusive in self._busy:
-                busy = self.running(exclusive)
-                raise RuntimeError(f"another job is running: {busy.title if busy else exclusive}")
+                busy = next((j for j in self._jobs.values() if j.status == "running" and j.lock == exclusive), None)
+                raise RuntimeError(f"another job is running for this robot: {busy.title if busy else exclusive}")
             self._busy.add(exclusive)
         job = Job(id=f"{next(self._counter)}-{uuid.uuid4().hex[:6]}", kind=kind, title=title)
+        job.lock = exclusive
         self._jobs[job.id] = job
 
         async def _run() -> None:

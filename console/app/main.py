@@ -70,6 +70,15 @@ def _robot(robot_id: str) -> dict[str, Any]:
     return robot
 
 
+def _robot_lock(key: str) -> str:
+    """Jobs for one robot (connect, start/stop/test its stack) exclude each other; other robots' jobs run in parallel."""
+    return f"robot:{key}"
+
+
+def _stack_lock(stack: dict[str, Any]) -> str:
+    return _robot_lock(stack["robot_key"]) if stack.get("robot_key") else f"stack:{stack['id']}"
+
+
 def _start_job(kind: str, title: str, work: Any, exclusive: str | None = None) -> dict[str, Any]:
     try:
         job = jobs.start(kind, title, work, exclusive=exclusive)
@@ -150,7 +159,7 @@ async def connect_robot(robot_id: str, payload: dict[str, Any] = Body(default={}
     return _start_job(
         "robot-connect", f"Connect {robot.get('name') or robot['host']}",
         lambda job: robot_api.connect_job(job, robot, settings, spark_host, stacks),
-        exclusive="stack",
+        exclusive=_robot_lock(stacks.robot_key(robot)),
     )
 
 
@@ -258,21 +267,21 @@ def _robot_stack_or_400(stack_id: str) -> dict[str, Any]:
 async def stack_start(stack_id: str) -> dict[str, Any]:
     stack = _robot_stack_or_400(stack_id)
     return _start_job("stack-start", f"Start the voice stack of {stack['name']}",
-                      lambda job: stacks.start_job(job, stack_id, after_start=_after_start), exclusive="stack")
+                      lambda job: stacks.start_job(job, stack_id, after_start=_after_start), exclusive=_stack_lock(stack))
 
 
 @app.post("/api/stacks/{stack_id}/restart")
 async def stack_restart(stack_id: str) -> dict[str, Any]:
     stack = _robot_stack_or_400(stack_id)
     return _start_job("stack-restart", f"Restart the voice stack of {stack['name']}",
-                      lambda job: stacks.start_job(job, stack_id, restart=True, after_start=_after_start), exclusive="stack")
+                      lambda job: stacks.start_job(job, stack_id, restart=True, after_start=_after_start), exclusive=_stack_lock(stack))
 
 
 @app.post("/api/stacks/{stack_id}/stop")
 async def stack_stop(stack_id: str) -> dict[str, Any]:
     stack = _robot_stack_or_400(stack_id)
     return _start_job("stack-stop", f"Stop the voice stack of {stack['name']}",
-                      lambda job: _stop_and_sleep(job, stack, remove=False), exclusive="stack")
+                      lambda job: _stop_and_sleep(job, stack, remove=False), exclusive=_stack_lock(stack))
 
 
 @app.post("/api/stacks/{stack_id}/test")
@@ -280,7 +289,8 @@ async def stack_test(stack_id: str, payload: dict[str, Any] = Body(default={})) 
     stack = _stack_call(stacks.get, stack_id)
     offline = bool(payload.get("offline"))
     title = f"Voice test: {stack['name']}" + (" (no internet)" if offline else "")
-    return _start_job("stack-test", title, lambda job: stacks.smoke_job(job, stack_id, offline), exclusive="stack")
+    return _start_job("stack-test", title, lambda job: stacks.smoke_job(job, stack_id, offline),
+                      exclusive="voice-test")  # one isolated test project at a time
 
 
 @app.delete("/api/stacks/{stack_id}")
@@ -289,7 +299,7 @@ async def stack_delete(stack_id: str) -> dict[str, Any]:
     if stack["kind"] != "robot":
         raise HTTPException(400, "the default configuration cannot be removed")
     return _start_job("stack-delete", f"Remove the voice stack of {stack['name']}",
-                      lambda job: _stop_and_sleep(job, stack, remove=True), exclusive="stack")
+                      lambda job: _stop_and_sleep(job, stack, remove=True), exclusive=_stack_lock(stack))
 
 
 @app.get("/api/memory")

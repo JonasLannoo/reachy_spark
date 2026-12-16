@@ -84,6 +84,9 @@ def host_memory_gb() -> dict[str, float]:
 class Stacks:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        # Jobs of different robots run in parallel; only the memory check, downloads and container
+        # start are taken one stack at a time (the memory check must see the other stack running).
+        self._start_lock = asyncio.Lock()
         self._migrate()
 
     # ================================================================== catalog
@@ -202,7 +205,7 @@ class Stacks:
         try:
             return json.loads(self._registry_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"stacks": {}, "assignments": {}}
+            return {"stacks": {}, "assignments": {}, "ports": {}}
 
     def _save(self, registry: dict[str, Any]) -> None:
         self.settings.state_dir.mkdir(parents=True, exist_ok=True)
@@ -230,6 +233,10 @@ class Stacks:
             if stack["kind"] == "robot" and "running_selection" not in stack:
                 stack["running_selection"] = stack["selection"] if stack.get("applied_at") else None
                 changed = True
+            if stack["kind"] == "robot" and stack.get("robot_key") and stack.get("port"):
+                if registry.setdefault("ports", {}).get(stack["robot_key"]) != stack["port"]:
+                    registry["ports"][stack["robot_key"]] = stack["port"]
+                    changed = True
         if changed:
             self._save(registry)
         if not self.override_path(stacks[DEFAULT]).exists():
@@ -272,13 +279,28 @@ class Stacks:
         stack = registry["stacks"].get(stack_id) if stack_id else None
         return self._public(stack) if stack else None
 
-    def _free_port(self, registry: dict[str, Any]) -> int:
+    def _free_port(self, registry: dict[str, Any], key: str) -> int:
+        """A port for this robot's stack: the one it had before, else one no other robot has used.
+
+        A robot's Conversation App keeps retrying the stack address it was given, also after that
+        stack was stopped or removed. Giving its port to another robot's stack would let the first
+        robot take the new stack's only session slot, so ports stay with their robot when possible.
+        """
         used = {s.get("port") for s in registry["stacks"].values()}
-        for port in PORTS:
+        remembered = registry.setdefault("ports", {})
+        others = {p for k, p in remembered.items() if k != key}
+
+        def free(port: int) -> bool:
             if port in used:
-                continue
+                return False
             with socket.socket() as sock:
-                if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return sock.connect_ex(("127.0.0.1", port)) != 0
+
+        if remembered.get(key) in PORTS and free(remembered[key]):
+            return remembered[key]
+        for avoid in (others, set()):  # fall back to another robot's old port only when nothing else is left
+            for port in PORTS:
+                if port not in avoid and free(port):
                     return port
         raise StackError(f"no free port left in {PORTS.start}-{PORTS.stop - 1}")
 
@@ -293,7 +315,7 @@ class Stacks:
             slug, n = f"{base}-{n}", n + 1
         stack = {
             "id": slug, "kind": "robot", "name": robot.get("name") or robot["host"],
-            "project": f"{PROJECT_PREFIX}-{slug}", "port": self._free_port(registry),
+            "project": f"{PROJECT_PREFIX}-{slug}", "port": self._free_port(registry, key),
             "robot_key": key, "robot_name": robot.get("name"), "robot_host": robot["host"],
             "robot_port": robot.get("port"),
             "selection": dict(registry["stacks"][DEFAULT]["selection"]), "running_selection": None,
@@ -301,6 +323,7 @@ class Stacks:
         }
         registry["stacks"][slug] = stack
         registry["assignments"][key] = slug
+        registry.setdefault("ports", {})[key] = stack["port"]
         self._save(registry)
         self._write_override(stack, stack["selection"])
         return self._public(stack)
@@ -445,8 +468,16 @@ class Stacks:
             raise JobFailed("the default configuration does not run; open a robot to start its stack")
         selection = stack["selection"]
         chosen = self.validate(selection)
-        was_running = (await self.status(stack_id))["state"] != "stopped"
 
+        if self._start_lock.locked():
+            job.write("another stack is starting; waiting for it to finish first")
+        async with self._start_lock:
+            return await self._start_locked(job, stack_id, stack, selection, chosen, restart, after_start)
+
+    async def _start_locked(self, job: Job, stack_id: str, stack: dict[str, Any], selection: dict[str, str],
+                            chosen: dict[str, dict[str, Any]], restart: bool,
+                            after_start: AfterStart | None) -> dict[str, Any]:
+        was_running = (await self.status(stack_id))["state"] != "stopped"
         step = job.step(f"Check memory and models for {stack['name']}")
         freed = self.memory_estimate_gb(stack.get("running_selection") or selection) if was_running else 0
         self._check_memory(job, selection, freed)
