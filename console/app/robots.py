@@ -157,6 +157,19 @@ async def wake_step(job: Job, robot: dict[str, Any]) -> None:
         job.finish_step(step, "warning", f"could not wake the robot: {exc}")
 
 
+async def sleep_step(job: Job, stack: dict[str, Any], settings: Settings) -> None:
+    """After a robot's stack stops: put the robot to sleep (the daemon's goto_sleep also turns the motors off)."""
+    robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}
+    step = job.step(f"Put {stack['name']} to sleep")
+    try:
+        code, data = await rest(robot, "POST", "move/play/goto_sleep", timeout=10)
+        if code != 200:
+            raise JobFailed(f"goto_sleep returned HTTP {code}: {data}")
+        job.finish_step(step, detail="going to sleep (motors off once it is down)")
+    except (httpx.HTTPError, JobFailed) as exc:
+        job.finish_step(step, "warning", f"could not put the robot to sleep: {exc}")
+
+
 async def sync_robot(job: Job, stack: dict[str, Any], settings: Settings, stacks: Stacks) -> None:
     """After a stack (re)start: reconnect the robot's app to it and align voice/language."""
     robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}

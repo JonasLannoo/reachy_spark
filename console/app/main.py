@@ -240,6 +240,13 @@ def _after_start(job: Any, stack: dict[str, Any]) -> Any:
     return robot_api.sync_robot(job, stack, settings, stacks)
 
 
+async def _stop_and_sleep(job: Any, stack: dict[str, Any], remove: bool) -> dict[str, Any]:
+    """Stop (or remove) a robot's stack, then put its robot to sleep: it cannot talk any more."""
+    result = await (stacks.delete_job if remove else stacks.stop_job)(job, stack["id"])
+    await robot_api.sleep_step(job, stack, settings)
+    return result
+
+
 def _robot_stack_or_400(stack_id: str) -> dict[str, Any]:
     stack = _stack_call(stacks.get, stack_id)
     if stack["kind"] != "robot":
@@ -265,7 +272,7 @@ async def stack_restart(stack_id: str) -> dict[str, Any]:
 async def stack_stop(stack_id: str) -> dict[str, Any]:
     stack = _robot_stack_or_400(stack_id)
     return _start_job("stack-stop", f"Stop the voice stack of {stack['name']}",
-                      lambda job: stacks.stop_job(job, stack_id), exclusive="stack")
+                      lambda job: _stop_and_sleep(job, stack, remove=False), exclusive="stack")
 
 
 @app.post("/api/stacks/{stack_id}/test")
@@ -282,7 +289,7 @@ async def stack_delete(stack_id: str) -> dict[str, Any]:
     if stack["kind"] != "robot":
         raise HTTPException(400, "the default configuration cannot be removed")
     return _start_job("stack-delete", f"Remove the voice stack of {stack['name']}",
-                      lambda job: stacks.delete_job(job, stack_id), exclusive="stack")
+                      lambda job: _stop_and_sleep(job, stack, remove=True), exclusive="stack")
 
 
 @app.get("/api/memory")
