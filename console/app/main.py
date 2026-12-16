@@ -140,7 +140,7 @@ async def _robot_stack(robot: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/robots/{robot_id}")
 async def robot_detail(robot_id: str) -> dict[str, Any]:
     robot = await discovery.probe(_robot(robot_id))
-    return {**robot, "suggested_spark_address": source_address_towards(robot["host"]), "stack": await _robot_stack(robot)}
+    return {**robot, "suggested_spark_address": source_address_towards(robot["host"]) if robot.get("host") else None, "stack": await _robot_stack(robot)}
 
 
 @app.post("/api/robots/{robot_id}/connect")
