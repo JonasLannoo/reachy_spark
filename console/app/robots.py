@@ -130,6 +130,33 @@ async def align_voice_language(job: Job, robot: dict[str, Any], settings: Settin
     return detail
 
 
+async def wake_robot(robot: dict[str, Any]) -> str:
+    """Turn the motors on and play the daemon's wake-up move.
+
+    The daemon's wake_up does nothing when the robot already stands awake at its initial pose, so
+    this is safe to call after every stack start. It does not switch the motors on by itself, and
+    the wireless robot boots asleep with its motors off, so they are enabled first.
+    """
+    _, motors = await rest(robot, "GET", "motors/status", timeout=5)
+    mode = motors.get("mode") if isinstance(motors, dict) else None
+    if mode != "enabled":
+        code, data = await rest(robot, "POST", "motors/set_mode/enabled", timeout=10)
+        if code != 200:
+            raise JobFailed(f"enabling the motors failed: HTTP {code} {data}")
+    code, data = await rest(robot, "POST", "move/play/wake_up", timeout=10)
+    if code != 200:
+        raise JobFailed(f"wake_up failed: HTTP {code} {data}")
+    return "motors on, waking up" if mode != "enabled" else "motors already on (no move if already awake)"
+
+
+async def wake_step(job: Job, robot: dict[str, Any]) -> None:
+    step = job.step("Wake the robot up")
+    try:
+        job.finish_step(step, detail=await wake_robot(robot))
+    except (httpx.HTTPError, JobFailed) as exc:
+        job.finish_step(step, "warning", f"could not wake the robot: {exc}")
+
+
 async def sync_robot(job: Job, stack: dict[str, Any], settings: Settings, stacks: Stacks) -> None:
     """After a stack (re)start: reconnect the robot's app to it and align voice/language."""
     robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}
@@ -143,6 +170,7 @@ async def sync_robot(job: Job, stack: dict[str, Any], settings: Settings, stacks
     await rpc_call(robot, settings, "backend.config", {"hf_mode": "local", "hf_host": host, "hf_port": stack["port"]}, timeout=20)
     detail = await align_voice_language(job, robot, settings, stacks.summary(stack["selection"]))
     job.finish_step(step, detail=f"reconnected to ws://{host}:{stack['port']}/v1/realtime; {detail}")
+    await wake_step(job, robot)
 
 
 # ---------------------------------------------------------------------- connect flow
@@ -264,4 +292,6 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
         job.finish_step(step, detail=await align_voice_language(job, robot, settings, stacks.summary(stack["selection"])))
     except (OSError, websockets.WebSocketException, TimeoutError, RpcError) as exc:
         job.finish_step(step, "warning", f"could not check: {exc}")
+
+    await wake_step(job, robot)
     return {"app": app_name, "spark_host": host, "voice_port": voice_port, "stack": stack["id"], "status": app_status}
