@@ -130,60 +130,144 @@ async def align_voice_language(job: Job, robot: dict[str, Any], settings: Settin
     return detail
 
 
-async def wake_robot(robot: dict[str, Any]) -> str:
-    """Turn the motors on and play the daemon's wake-up move.
+# Waking up and going to sleep. The Conversation App owns the motors while it runs (its movement
+# loop streams head targets many times a second), so the console only moves the robot while the
+# app is stopped: it wakes the robot just before starting the app, and stops the app just after
+# putting the robot to sleep (the same order the app's own "go to sleep" uses).
+INIT_HEAD_POSE = {"x": 0.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0}
+INIT_ANTENNAS = (-0.1745, 0.1745)  # the daemon's rest pose for the antennas
+WAKE_DURATION_S = 3.0  # the daemon's wake_up takes ~1.5 s and ends with a fast head roll
 
-    The daemon's wake_up does nothing when the robot already stands awake at its initial pose, so
-    this is safe to call after every stack start. It does not switch the motors on by itself, and
-    the wireless robot boots asleep with its motors off, so they are enabled first.
-    """
+
+async def motors_mode(robot: dict[str, Any]) -> str | None:
     _, motors = await rest(robot, "GET", "motors/status", timeout=5)
-    mode = motors.get("mode") if isinstance(motors, dict) else None
-    if mode != "enabled":
-        code, data = await rest(robot, "POST", "motors/set_mode/enabled", timeout=10)
-        if code != 200:
-            raise JobFailed(f"enabling the motors failed: HTTP {code} {data}")
-    code, data = await rest(robot, "POST", "move/play/wake_up", timeout=10)
+    return motors.get("mode") if isinstance(motors, dict) else None
+
+
+async def wait_moves_done(robot: dict[str, Any], timeout: float = 15) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _, running = await rest(robot, "GET", "move/running", timeout=5)
+        if not running:
+            return
+        await asyncio.sleep(0.3)
+
+
+async def gentle_wake(robot: dict[str, Any]) -> None:
+    """Motors on (the daemon pins the targets to the present pose, so nothing jumps), then one slow move to the rest pose."""
+    code, data = await rest(robot, "POST", "motors/set_mode/enabled", timeout=10)
     if code != 200:
-        raise JobFailed(f"wake_up failed: HTTP {code} {data}")
-    return "motors on, waking up" if mode != "enabled" else "motors already on (no move if already awake)"
+        raise JobFailed(f"enabling the motors failed: HTTP {code} {data}")
+    code, data = await rest(robot, "POST", "move/goto", timeout=10, body={
+        "head_pose": INIT_HEAD_POSE, "antennas": list(INIT_ANTENNAS), "body_yaw": 0.0, "duration": WAKE_DURATION_S})
+    if code != 200:
+        raise JobFailed(f"moving to the rest pose failed: HTTP {code} {data}")
+    await wait_moves_done(robot, WAKE_DURATION_S + 5)
 
 
-async def wake_step(job: Job, robot: dict[str, Any]) -> None:
-    step = job.step("Wake the robot up")
-    try:
-        job.finish_step(step, detail=await wake_robot(robot))
-    except (httpx.HTTPError, JobFailed) as exc:
-        job.finish_step(step, "warning", f"could not wake the robot: {exc}")
+async def current_app(robot: dict[str, Any]) -> tuple[str | None, str | None]:
+    _, current = await rest(robot, "GET", "apps/current-app-status")
+    if not isinstance(current, dict):
+        return None, None
+    return (current.get("info") or {}).get("name"), current.get("state")
 
 
-async def sleep_step(job: Job, stack: dict[str, Any], settings: Settings) -> None:
-    """After a robot's stack stops: put the robot to sleep (the daemon's goto_sleep also turns the motors off)."""
-    robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}
-    step = job.step(f"Put {stack['name']} to sleep")
-    try:
+async def stop_app(robot: dict[str, Any], timeout: float = 30) -> None:
+    code, data = await rest(robot, "POST", "apps/stop-current-app", timeout=timeout)
+    if code != 200:
+        raise JobFailed(f"stop-current-app returned HTTP {code}: {data}")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _, state = await current_app(robot)
+        if state not in ("running", "starting", "stopping"):
+            return
+        await asyncio.sleep(0.5)
+
+
+async def start_app_awake(job: Job, robot: dict[str, Any], app_name: str) -> None:
+    """Make sure the robot is awake and the conversation app runs, waking it gently before the app starts."""
+    step = job.step("Wake the robot up and start the conversation app")
+    name, state = await current_app(robot)
+    running = name == app_name and state in ("running", "starting")
+    asleep = await motors_mode(robot) != "enabled"
+    notes = []
+    if running and asleep:
+        # Never switch the motors on under a running app: it streams its own head targets, and
+        # the head would jump to them at full speed. Stop it first (the daemon may lift the robot
+        # to its rest pose itself when the app exits).
+        await stop_app(robot)
+        await asyncio.sleep(2)
+        await wait_moves_done(robot, 10)
+        running = False
+        asleep = await motors_mode(robot) != "enabled"
+        notes.append("app stopped while waking")
+    if asleep:
+        await gentle_wake(robot)
+        notes.append(f"woke up ({WAKE_DURATION_S:.0f} s move to the rest pose)")
+    if running:
+        job.finish_step(step, detail="; ".join(notes + [f"app already {state}"]))
+        return
+    code, data = await rest(robot, "POST", f"apps/start-app/{app_name}", timeout=60)
+    if code != 200:
+        raise JobFailed(f"start-app returned HTTP {code}: {data}")
+    for _ in range(90):
+        _, state = await current_app(robot)
+        if state == "running":
+            break
+        if state == "error":
+            raise JobFailed("the app failed to start")
+        await asyncio.sleep(1)
+    else:
+        raise JobFailed(f"the app did not reach 'running' within 90 s (state {state})")
+    job.finish_step(step, detail="; ".join(notes + ["app running"]))
+
+
+async def sleep_robot(robot: dict[str, Any], settings: Settings) -> str:
+    """Stop the conversation app, then put the robot to sleep (motors off at the end).
+
+    This order matters. When an app stops, the daemon lifts the robot back to its rest pose unless
+    the head rests within 10 "magic mm" of the reference sleep pose, and a real robot can rest just
+    outside that (one unit measured 10.2), so sleeping first and stopping the app after it would
+    wake the robot right up again. Without an app nothing moves the robot after goto_sleep.
+    """
+    notes = []
+    name, state = await current_app(robot)
+    if name == settings.app_name and state in ("running", "starting"):
+        await stop_app(robot)
+        notes.append("conversation app stopped")
+        await asyncio.sleep(2)  # the daemon's own post-app reset starts after a short debounce
+        await wait_moves_done(robot, 10)
+    if await motors_mode(robot) == "disabled":
+        notes.append("already asleep")
+    else:
         code, data = await rest(robot, "POST", "move/play/goto_sleep", timeout=10)
         if code != 200:
             raise JobFailed(f"goto_sleep returned HTTP {code}: {data}")
-        job.finish_step(step, detail="going to sleep (motors off once it is down)")
+        await wait_moves_done(robot, 15)
+        notes.append("asleep (motors off)")
+    return "; ".join(notes)
+
+
+async def sleep_step(job: Job, stack: dict[str, Any], settings: Settings) -> None:
+    """After a robot's stack stops: stop its app (it cannot talk without a stack) and put it to sleep."""
+    robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}
+    step = job.step(f"Stop {stack['name']}'s conversation app and put it to sleep")
+    try:
+        job.finish_step(step, detail=await sleep_robot(robot, settings))
     except (httpx.HTTPError, JobFailed) as exc:
         job.finish_step(step, "warning", f"could not put the robot to sleep: {exc}")
 
 
 async def sync_robot(job: Job, stack: dict[str, Any], settings: Settings, stacks: Stacks) -> None:
-    """After a stack (re)start: reconnect the robot's app to it and align voice/language."""
-    robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port}
-    step = job.step(f"Update robot {stack['name']}")
+    """After a stack (re)start from the Voice stacks page: wake the robot, (re)connect its app, align voice/language."""
+    robot = {"host": stack["robot_host"], "port": stack.get("robot_port") or settings.daemon_port,
+             "name": stack["name"]}
     try:
-        await rpc_call(robot, settings, "conversation.status", timeout=5)
-    except (OSError, websockets.WebSocketException, TimeoutError, RpcError):
-        job.finish_step(step, "warning", "the robot's app is not reachable now; open the robot to connect it")
-        return
-    host = source_address_towards(robot["host"])
-    await rpc_call(robot, settings, "backend.config", {"hf_mode": "local", "hf_host": host, "hf_port": stack["port"]}, timeout=20)
-    detail = await align_voice_language(job, robot, settings, stacks.summary(stack["selection"]))
-    job.finish_step(step, detail=f"reconnected to ws://{host}:{stack['port']}/v1/realtime; {detail}")
-    await wake_step(job, robot)
+        await connect_robot_side(job, robot, settings, None, stack, stacks)
+    except (httpx.HTTPError, JobFailed, OSError, websockets.WebSocketException, TimeoutError, RpcError) as exc:
+        job.write(f"robot not updated: {exc}")
+        step = job.step(f"Update robot {stack['name']}")
+        job.finish_step(step, "warning", f"the stack runs, but the robot was not updated ({exc}); open the robot to connect it")
 
 
 # ---------------------------------------------------------------------- connect flow
@@ -211,8 +295,8 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
     job.finish_step(step, detail=f"daemon {status.get('state')}, version {status.get('version')}")
 
     if status.get("state") != "running":
-        step = job.step("Start the robot daemon (and wake the robot up)")
-        code, data = await rest(robot, "POST", "daemon/start", params={"wake_up": "true"}, timeout=60)
+        step = job.step("Start the robot daemon")
+        code, data = await rest(robot, "POST", "daemon/start", params={"wake_up": "false"}, timeout=60)
         if code != 200:
             raise JobFailed(f"starting the daemon failed: HTTP {code} {data}")
         for _ in range(30):
@@ -237,27 +321,18 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
     job.finish_step(step, detail=f"{stack['project']} on port {voice_port}"
                     + (" (new, from the default configuration)" if existing is None else ""))
 
-    step = job.step("Start the conversation app")
-    _, current = await rest(robot, "GET", "apps/current-app-status")
-    current_name = ((current or {}).get("info") or {}).get("name") if isinstance(current, dict) else None
-    current_state = current.get("state") if isinstance(current, dict) else None
-    if current_name == app_name and current_state in ("running", "starting"):
-        job.finish_step(step, detail=f"already {current_state}")
-    else:
-        code, data = await rest(robot, "POST", f"apps/start-app/{app_name}", timeout=60)
-        if code != 200:
-            raise JobFailed(f"start-app returned HTTP {code}: {data}")
-        for _ in range(90):
-            _, current = await rest(robot, "GET", "apps/current-app-status")
-            current_state = current.get("state") if isinstance(current, dict) else None
-            if current_state == "running":
-                break
-            if current_state == "error":
-                raise JobFailed(f"the app failed to start: {current.get('error')}")
-            await asyncio.sleep(1)
-        else:
-            raise JobFailed(f"the app did not reach 'running' within 90 s (state {current_state})")
-        job.finish_step(step, detail="running")
+    return await connect_robot_side(job, robot, settings, spark_host, stack, stacks, app_name)
+
+
+async def connect_robot_side(job: Job, robot: dict[str, Any], settings: Settings, spark_host: str | None,
+                             stack: dict[str, Any], stacks: Stacks, app_name: str | None = None) -> dict[str, Any]:
+    """With the stack running: wake the robot, start its app, point the app at the stack, align voice/language."""
+    voice_port = stack["port"]
+    if app_name is None:
+        app_name = await find_conversation_app(robot, settings)
+        if not app_name:
+            raise JobFailed("the conversation app is not installed on this robot")
+    await start_app_awake(job, robot, app_name)
 
     step = job.step("Open the app's control channel (JSON-RPC)")
     app_status = None
@@ -311,5 +386,4 @@ async def connect_job(job: Job, robot: dict[str, Any], settings: Settings, spark
     except (OSError, websockets.WebSocketException, TimeoutError, RpcError) as exc:
         job.finish_step(step, "warning", f"could not check: {exc}")
 
-    await wake_step(job, robot)
     return {"app": app_name, "spark_host": host, "voice_port": voice_port, "stack": stack["id"], "status": app_status}

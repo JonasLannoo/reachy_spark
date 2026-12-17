@@ -472,11 +472,13 @@ class Stacks:
         if self._start_lock.locked():
             job.write("another stack is starting; waiting for it to finish first")
         async with self._start_lock:
-            return await self._start_locked(job, stack_id, stack, selection, chosen, restart, after_start)
+            result = await self._start_locked(job, stack_id, stack, selection, chosen, restart)
+        if after_start is not None:  # outside the lock: other stacks may start meanwhile
+            await after_start(job, self.get(stack_id))
+        return result
 
     async def _start_locked(self, job: Job, stack_id: str, stack: dict[str, Any], selection: dict[str, str],
-                            chosen: dict[str, dict[str, Any]], restart: bool,
-                            after_start: AfterStart | None) -> dict[str, Any]:
+                            chosen: dict[str, dict[str, Any]], restart: bool) -> dict[str, Any]:
         was_running = (await self.status(stack_id))["state"] != "stopped"
         step = job.step(f"Check memory and models for {stack['name']}")
         freed = self.memory_estimate_gb(stack.get("running_selection") or selection) if was_running else 0
@@ -508,9 +510,6 @@ class Stacks:
             raise JobFailed("the stack did not start; see the log")
         job.finish_step(step, detail="endpoint is answering")
         self._update(stack_id, running_selection=selection, started_at=time.time())
-
-        if after_start is not None:
-            await after_start(job, self.get(stack_id))
         return {"stack": self.get(stack_id), "summary": self.summary(selection)}
 
     async def ensure_robot_stack(self, job: Job, robot: dict[str, Any]) -> dict[str, Any]:
